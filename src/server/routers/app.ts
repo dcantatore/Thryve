@@ -13,6 +13,7 @@ import { growRouter } from './grow'
 import { homekitRouter } from './homekit'
 import { networkRouter } from './network'
 import { notificationsRouter } from './notifications'
+import { nurseryRouter } from './nursery'
 import { plannerRouter } from './planner'
 import { plantsRouter } from './plants'
 import { protocolRouter } from './protocol'
@@ -43,6 +44,7 @@ export const appRouter = router({
   tank: tankRouter,
   plants: plantsRouter,
   planner: plannerRouter,
+  nursery: nurseryRouter,
   camera: cameraRouter,
   vision: visionRouter,
   datasets: datasetsRouter,

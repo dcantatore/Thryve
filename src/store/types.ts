@@ -177,6 +177,28 @@ export interface Pod {
   lastHarvestAt: string | null
 }
 
+/** Pods in the sprouting tray (the planner's `nursery` model). */
+export const NURSERY_PODS = 10
+
+/** empty; planned: a plant chosen, not sown yet; seeded: sown; sprouted: up and ready to move once its tower pod frees. */
+export type NurseryStatus = 'empty' | 'planned' | 'seeded' | 'sprouted'
+
+/** A pod in the sprouting tray, and the tower pod it is headed for (src/plants/nursery.ts). */
+export interface NurseryPod {
+  slot: number
+  plant: string | null
+  /** Sow date, YYYY-MM-DD; it goes with the plant into the tower. */
+  plantedAt: string | null
+  status: NurseryStatus
+  notes: string
+  targetSlot: number | null
+  /** harvest: after `triggerSlot` (else the target) is cut; date: on `triggerDate`; null: when the target frees. */
+  trigger: 'harvest' | 'date' | null
+  triggerSlot: number | null
+  triggerDate: string | null
+  updatedAt: string
+}
+
 /** A plant profile's key: its name trimmed and in lower case, so "Basil " and "basil" are one profile. */
 export const profileKey = (name: string): string => name.trim().toLowerCase()
 
@@ -414,6 +436,11 @@ export interface Store {
     list(): Pod[]
     /** A changed status also moves `statusSince` to `ts`. */
     update(slot: number, patch: Partial<Omit<Pod, 'slot' | 'updatedAt' | 'statusSince'>>, ts: string): Pod
+  }
+  /** The sprouting tray: `NURSERY_PODS` slots, seeded empty. */
+  nursery: {
+    list(): NurseryPod[]
+    update(slot: number, patch: Partial<Omit<NurseryPod, 'slot' | 'updatedAt'>>, ts: string): NurseryPod
   }
   plants: {
     list(): PlantProfile[]

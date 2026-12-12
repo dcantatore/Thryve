@@ -1,7 +1,7 @@
 import type { SensorId } from '../hardware/contract'
-import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
+import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
 import type { AutomationRule } from '../autopilot/types'
-import { DEFAULT_SETTINGS, POD_LABELS, profileKey } from './types'
+import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
 
 /** In-memory Store for tests and the browser demo. Same semantics as SqliteStore. */
 export class MemoryStore implements Store {
@@ -13,6 +13,7 @@ export class MemoryStore implements Store {
   private nextAlertId = 1
   private readonly cycles: GrowCycle[] = []
   private readonly podRows = new Map<number, Pod>()
+  private readonly nurseryRows = new Map<number, NurseryPod>()
   private readonly profileRows = new Map<string, PlantProfile>()
   private readonly customPlantRows = new Map<string, CustomPlant>()
   private readonly savedRows = new Map<string, SavedSchedule>()
@@ -39,6 +40,9 @@ export class MemoryStore implements Store {
     const ts = new Date(0).toISOString()
     for (let slot = 1; slot <= podCount; slot++) {
       this.podRows.set(slot, { slot, plant: null, plantedAt: null, status: 'empty', notes: '', updatedAt: ts, statusSince: ts, lastHarvestAt: null })
+    }
+    for (let slot = 1; slot <= NURSERY_PODS; slot++) {
+      this.nurseryRows.set(slot, { slot, plant: null, plantedAt: null, status: 'empty', notes: '', targetSlot: null, trigger: null, triggerSlot: null, triggerDate: null, updatedAt: ts })
     }
   }
 
@@ -164,6 +168,17 @@ export class MemoryStore implements Store {
       const row = { ...prev, ...patch, updatedAt: ts, statusSince: moved ? ts : prev.statusSince }
       this.podRows.set(slot, row)
       return row
+    },
+  }
+
+  nursery = {
+    list: (): NurseryPod[] => [...this.nurseryRows.values()].sort((a, b) => a.slot - b.slot).map(r => ({ ...r })),
+    update: (slot: number, patch: Partial<Omit<NurseryPod, 'slot' | 'updatedAt'>>, ts: string): NurseryPod => {
+      const prev = this.nurseryRows.get(slot)
+      if (!prev) throw new Error(`no nursery pod ${slot}`)
+      const row = { ...prev, ...patch, updatedAt: ts }
+      this.nurseryRows.set(slot, row)
+      return { ...row }
     },
   }
 
