@@ -22,7 +22,7 @@ export function zonedMidnight(date: string, timezone: string): Date {
   return new Date(localTime(new Date(at), timezone).date < date ? first : at)
 }
 
-const realDate = (d: string) => {
+export const realDate = (d: string) => {
   const t = Date.parse(`${d}T00:00:00Z`)
   return !Number.isNaN(t) && new Date(t).toISOString().startsWith(d)
 }
@@ -41,7 +41,7 @@ function sowingMidnight(date: string, timezone: string, now: Date): Date {
 const Stage = z.enum(['germination', 'seedling', 'vegetative', 'harvest', 'ended'])
 const Cycle = z.object({ id: z.string(), startedAt: z.string(), endedAt: z.string().nullable(), stage: Stage, notes: z.string(), issued: z.array(z.string()) })
 const PodStatus = z.enum(['empty', 'seeded', 'growing', 'harvest', 'attention'])
-const PodOut = z.object({ slot: z.number(), plant: z.string().nullable(), plantedAt: z.string().nullable(), status: PodStatus, notes: z.string(), updatedAt: z.string(), statusSince: z.string().nullable(), lastHarvestAt: z.string().nullable() })
+export const PodOut = z.object({ slot: z.number(), plant: z.string().nullable(), plantedAt: z.string().nullable(), status: PodStatus, notes: z.string(), updatedAt: z.string(), statusSince: z.string().nullable(), lastHarvestAt: z.string().nullable() })
 const Outlook = z.object({
   slot: z.number(),
   plant: z.string().nullable(),

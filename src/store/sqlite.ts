@@ -9,8 +9,8 @@ import type { SensorId } from '../hardware/contract'
 import type { AutomationRule } from '../autopilot/types'
 import * as t from '../db/schema'
 import { downsample } from './memory'
-import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
-import { DEFAULT_SETTINGS, POD_LABELS, profileKey } from './types'
+import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
+import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
 
 export interface SqliteStoreOptions {
   /** File path or ':memory:'. */
@@ -68,6 +68,9 @@ export class SqliteStore implements Store {
     this.db.insert(t.deviceSettings).values({ id: 1, ...DEFAULT_SETTINGS, updatedAt: now }).onConflictDoNothing().run()
     for (let slot = 1; slot <= podCount; slot++) {
       this.db.insert(t.pods).values({ slot, status: 'empty', notes: '', updatedAt: now, statusSince: now }).onConflictDoNothing().run()
+    }
+    for (let slot = 1; slot <= NURSERY_PODS; slot++) {
+      this.db.insert(t.nurseryPods).values({ slot, updatedAt: now }).onConflictDoNothing().run()
     }
   }
 
@@ -186,6 +189,15 @@ export class SqliteStore implements Store {
       const moved = patch.status !== undefined && patch.status !== prev.status
       const r = this.db.update(t.pods).set({ ...patch, updatedAt: ts, ...(moved ? { statusSince: ts } : {}) }).where(eq(t.pods.slot, slot)).returning().get()
       if (!r) throw new Error(`no pod ${slot}`)
+      return r
+    },
+  }
+
+  nursery = {
+    list: (): NurseryPod[] => this.db.select().from(t.nurseryPods).orderBy(asc(t.nurseryPods.slot)).all(),
+    update: (slot: number, patch: Partial<Omit<NurseryPod, 'slot' | 'updatedAt'>>, ts: string): NurseryPod => {
+      const r = this.db.update(t.nurseryPods).set({ ...patch, updatedAt: ts }).where(eq(t.nurseryPods.slot, slot)).returning().get()
+      if (!r) throw new Error(`no nursery pod ${slot}`)
       return r
     },
   }

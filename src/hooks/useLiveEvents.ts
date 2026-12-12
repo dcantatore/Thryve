@@ -38,12 +38,14 @@ const TOUCHES = new Map<string, readonly Area[]>([
   ['network', ['network', 'system']],
   // Each delivery updates Settings → Notifications' last-sent line.
   ['notifications', ['notifications']],
+  // The sprouting tray, and the tower pods its seedlings wait on.
+  ['nursery', ['nursery']],
   // The active plan is what pods out of order (#224) are checked against.
   ['plans', ['planner', 'vision']],
   ['plants', ['plants', 'grow']],
   // yCube dot codes (#224): Label pods' code list.
   ['podCodes', ['vision']],
-  ['pods', ['grow', 'planner', 'vision', 'protocol']],
+  ['pods', ['grow', 'planner', 'vision', 'protocol', 'nursery']],
   // The dry-run grace lives in hald's limits.
   ['pump.dryGrace', ['system']],
   // Pod boxes on the stills: the Analysis overlay and the Grow crops.

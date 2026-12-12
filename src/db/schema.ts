@@ -141,6 +141,23 @@ export const pods = sqliteTable('pods', {
   lastHarvestAt: text(),
 })
 
+/** The sprouting tray beside the tower (src/plants/nursery.ts): what each nursery pod holds and the tower pod it waits for. */
+export const nurseryPods = sqliteTable('nursery_pods', {
+  slot: integer().primaryKey(),
+  plant: text(),
+  /** Sow date, YYYY-MM-DD; null while only planned. */
+  plantedAt: text(),
+  status: text({ enum: ['empty', 'planned', 'seeded', 'sprouted'] }).notNull().default('empty'),
+  notes: text().notNull().default(''),
+  /** The tower pod it goes to. */
+  targetSlot: integer(),
+  /** When it moves: after the harvest of `triggerSlot` (else the target), or on `triggerDate`; null when the target frees. */
+  trigger: text({ enum: ['harvest', 'date'] }),
+  triggerSlot: integer(),
+  triggerDate: text(),
+  updatedAt: text().notNull(),
+})
+
 /**
  * Optional per-crop harvest knowledge (ADR-0022), keyed by the plant's name in
  * lower case. Entered by hand or filled in by an agent over MCP; the camera's

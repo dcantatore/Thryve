@@ -110,6 +110,28 @@ places (knowledge/evaluation/mypodplanner-crosscheck-2026-11-02.md).
   "Open" reloads a plan's plants, overrides and start date. Because the planner
   is deterministic, the screen then shows the layout and schedule that were
   saved, and saving updates the same plan.
+- **Nursery staging** (core-33, 2026-12-12): owners sprout yCubes in a
+  separate tray on plain water while the tower runs full-strength food, and
+  move each seedling in when a tower pod frees. The tray is stored
+  (`nursery_pods`, 10 slots): each pod's plant, sow date, status (empty,
+  planned, seeded, sprouted), the tower pod it is headed for, and a trigger
+  (none: when that pod frees; after the harvest of a pod; or a date).
+  `src/plants/nursery.ts` forecasts tower pods from the catalog alone: empty
+  pods are free now; crops grown for one harvest (heading lettuces, bok choy,
+  cabbage, cauliflower, kohlrabi, radicchio: Gardyn's care notes cut the head
+  or bulb at the base) free over their first-harvest window from the sow date,
+  at 30 days a month; anything picked again and again gets no date, since it
+  frees when it bolts or is pulled, so the seedling waiting on it takes a date
+  trigger. A seedling can move once it is up (sow date plus the late end of
+  its sprouting window) and should be sown by the free date less that window.
+  One with no target gets up to three tower pods with a free date that no
+  other seedling is aimed at, in zones it suits, a zone step weighed as two
+  weeks' wait. A transplant writes the plant and its nursery sow date onto the
+  tower pod and clears the nursery pod; an occupied tower pod needs
+  `replace`. Applying a plan takes `sownOn` for yCubes sown earlier, and a
+  nursery plan now applies to the tray. Exposed as `/api/nursery`, and the
+  MCP tools `list_nursery`, `stage_nursery`, `update_nursery` and
+  `transplant`.
 
 ## Consequences
 

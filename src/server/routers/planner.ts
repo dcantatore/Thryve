@@ -6,9 +6,11 @@ import { catalogFor, CustomPlantFields, CustomPlantPatch, customToPlant, plantSl
 import { matchOrder } from '../../plants/match'
 import { bestSpots, planLayout, sowingPlan } from '../../plants/planner'
 import { MODELS, slots, zoneCounts } from '../../plants/zones'
-import type { PlanRow, Store } from '../../store/types'
+import { localTime } from '../../scheduler/time'
+import { NURSERY_PODS, type PlanRow, type Store } from '../../store/types'
 import type { Context } from '../context'
 import { publicProcedure, router } from '../trpc'
+import { realDate } from './grow'
 
 const Model = z.enum(['home', 'studio', 'nursery'])
 const Span = z.tuple([z.number(), z.number()])
@@ -72,11 +74,39 @@ function withStart(row: PlanRow) {
 /** Lay out and schedule a plan around the pods planted now (over the whole tower for a replant), and store it. */
 function persist(ctx: Context, id: string, p: z.infer<typeof PlanFields>) {
   const catalog = catalogFor(ctx.store)
-  const layout = planLayout({ model: p.model, plants: p.plants, occupied: p.overrides?.replant ? {} : occupiedFromPods(ctx.store.pods.list(), catalog), overrides: p.overrides }, catalog)
+  const layout = planLayout({ model: p.model, plants: p.plants, occupied: p.overrides?.replant ? {} : occupiedFor(ctx.store, p.model, catalog), overrides: p.overrides }, catalog)
   const sowing = sowingPlan(p.plants, p.start ? new Date(p.start) : (ctx.now ?? (() => new Date()))(), p.mode, catalog)
   const row = ctx.store.plans.save({ id, name: p.name, model: p.model, mode: p.mode, request: p.plants, layout, sowing })
   ctx.events.emit({ kind: 'mutation', path: 'plans' })
   return withStart(row)
+}
+
+/** The model's planted pods: the nursery's for a nursery plan, else the tower's. */
+function occupiedFor(store: Store, model: z.infer<typeof Model>, catalog: Catalog): Record<number, string> {
+  return occupiedFromPods(model === 'nursery' ? store.nursery.list() : store.pods.list(), catalog)
+}
+
+/** A nursery plan onto the nursery's pods: wave 1 sown on `sownOn`, later waves planned for their day. The tower's grow cycle is left alone. */
+function applyToNursery(ctx: Context, plan: PlanRow, sownOn: string, today: string) {
+  const ts = (ctx.now ?? (() => new Date()))().toISOString()
+  const seeded: number[] = []
+  const scheduled: { slot: number, plantName: string, sowOn: string }[] = []
+  const blank = { targetSlot: null, trigger: null, triggerSlot: null, triggerDate: null }
+  for (const a of podSchedule(plan.layout, plan.sowing)) {
+    if (a.slot > NURSERY_PODS) continue
+    const sowOn = a.wave?.sowOn ?? today
+    if (sowOn <= today) {
+      ctx.store.nursery.update(a.slot, { ...blank, plant: a.plantName, plantedAt: sownOn, status: 'seeded', notes: '' }, ts)
+      seeded.push(a.slot)
+    }
+    else {
+      ctx.store.nursery.update(a.slot, { ...blank, plant: a.plantName, plantedAt: null, status: 'planned', notes: `planned: sow ${a.plantName} on ${sowOn}` }, ts)
+      scheduled.push({ slot: a.slot, plantName: a.plantName, sowOn })
+    }
+  }
+  ctx.store.plans.markApplied(plan.id, ts)
+  ctx.events.emit({ kind: 'mutation', path: 'nursery' })
+  return { seeded, scheduled }
 }
 
 /** Pods currently planted, as slot → catalog plant id (unknown names are kept as occupied). */
@@ -152,7 +182,7 @@ export const plannerRouter = router({
     .output(Layout)
     .query(({ ctx, input }) => {
       const catalog = catalogFor(ctx.store)
-      return planLayout({ model: input.model, plants: input.plants, occupied: input.respectExisting && !input.overrides?.replant ? occupiedFromPods(ctx.store.pods.list(), catalog) : {}, overrides: input.overrides, suggestMoves: input.suggestMoves }, catalog)
+      return planLayout({ model: input.model, plants: input.plants, occupied: input.respectExisting && !input.overrides?.replant ? occupiedFor(ctx.store, input.model, catalog) : {}, overrides: input.overrides, suggestMoves: input.suggestMoves }, catalog)
     }),
 
   bestSpots: publicProcedure
@@ -161,7 +191,7 @@ export const plannerRouter = router({
     .output(z.array(z.object({ slot: z.number(), zone: Zone.nullable(), fallback: z.number(), reason: z.string() })))
     .query(({ ctx, input }) => {
       const catalog = catalogFor(ctx.store)
-      return bestSpots(input.model, input.plantId, occupiedFromPods(ctx.store.pods.list(), catalog), input.limit, catalog)
+      return bestSpots(input.model, input.plantId, occupiedFor(ctx.store, input.model, catalog), input.limit, catalog)
     }),
 
   sowing: publicProcedure
@@ -220,14 +250,18 @@ export const plannerRouter = router({
     }),
 
   applyPlan: publicProcedure
-    .meta({ openapi: { method: 'POST', path: '/plans/{id}/apply', tags: ['planner'], summary: 'Write the plan onto the pods: wave-1 pods seeded today, later waves noted with their sow date' } })
-    .input(z.object({ id: z.string() }))
+    .meta({ openapi: { method: 'POST', path: '/plans/{id}/apply', tags: ['planner'], summary: 'Write the plan onto the pods (a nursery plan onto the nursery\'s): wave-1 pods seeded today, or on sownOn for yCubes sown earlier (sprouted in the nursery), later waves noted with their sow date' } })
+    .input(z.object({ id: z.string(), sownOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'sownOn must be a date, YYYY-MM-DD').refine(realDate, 'sownOn is not a real date').optional() }))
     .output(z.object({ seeded: z.array(z.number()), scheduled: z.array(z.object({ slot: z.number(), plantName: z.string(), sowOn: z.string() })) }))
     .mutation(({ ctx, input }) => {
       const plan = ctx.store.plans.get(input.id)
       if (!plan) throw new TRPCError({ code: 'NOT_FOUND', message: 'plan not found' })
       const now = (ctx.now ?? (() => new Date()))()
       const today = now.toISOString().slice(0, 10)
+      const localToday = localTime(now, ctx.store.settings.get().timezone).date
+      if (input.sownOn && input.sownOn > localToday) throw new TRPCError({ code: 'BAD_REQUEST', message: `sownOn ${input.sownOn} is after today (${localToday})` })
+      const sownOn = input.sownOn ?? today
+      if (plan.model === 'nursery') return applyToNursery(ctx, plan, sownOn, today)
       const before = ctx.store.pods.list()
       const podCount = before.length
       const seeded: number[] = []
@@ -253,7 +287,7 @@ export const plannerRouter = router({
           seeded.push(a.slot)
         }
         else if (sowOn <= today) {
-          ctx.store.pods.update(a.slot, { plant: a.plantName, plantedAt: today, status: 'seeded', notes: a.reason }, now.toISOString())
+          ctx.store.pods.update(a.slot, { plant: a.plantName, plantedAt: sownOn, status: 'seeded', notes: a.reason }, now.toISOString())
           seeded.push(a.slot)
         }
         else {

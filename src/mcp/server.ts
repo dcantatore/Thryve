@@ -19,7 +19,7 @@ import { appRouter } from '../server/routers/app'
 import { Overrides } from '../server/routers/planner'
 import { TankActionKind, TankUnit } from '../server/routers/tank'
 import { createCallerFactory } from '../server/trpc'
-import { type LightSpec, POD_LABELS } from '../store/types'
+import { type LightSpec, NURSERY_PODS, POD_LABELS } from '../store/types'
 import { fetchLanModel } from '../vision/modelFetch'
 
 const createCaller = createCallerFactory(appRouter)
@@ -303,9 +303,49 @@ export function createMcpServer(ctx: Context): McpServer {
   server.registerTool('remove_plan', { description: 'Delete a saved plan by id. Pods it was applied to keep what was written on them.', inputSchema: { id: z.string() } }, async i => text(await caller.planner.removePlan(i)))
 
   server.registerTool('apply_plan', {
-    description: 'Write a saved plan onto the pods: first-wave pods are marked seeded today, later waves get their sow date and a reminder fires when it arrives. A replant plan (overrides.replant) moves the planted pods instead: each plant keeps its sow date and status in its new pod, and pods it leaves out are emptied, so the person must move the pods to match. Overwrites the listed pods — confirm with the user first.',
-    inputSchema: { id: z.string() },
-  }, async i => text(await caller.planner.applyPlan(i)))
+    description: 'Write a saved plan onto the pods: first-wave pods are marked seeded today (or on sown_on, for yCubes sown earlier, e.g. sprouted in the nursery, so they keep their sow date), later waves get their sow date and a reminder fires when it arrives. A nursery plan writes onto the nursery\'s pods instead (later waves are planned) and leaves the tower\'s grow cycle alone. A replant plan (overrides.replant) moves the planted pods instead: each plant keeps its sow date and status in its new pod, and pods it leaves out are emptied, so the person must move the pods to match. Overwrites the listed pods — confirm with the user first.',
+    inputSchema: { id: z.string(), sown_on: z.string().optional().describe('Sow date for the first-wave pods, YYYY-MM-DD, not after today; defaults to today.') },
+  }, async i => text(await caller.planner.applyPlan({ id: i.id, sownOn: i.sown_on })))
+
+  server.registerTool('list_nursery', {
+    description: `The sprouting tray (${NURSERY_PODS} pods, plain water, beside the tower) and when tower pods free. nursery: each pod's plant, sow date (plantedAt), status (empty | planned: chosen, not sown | seeded | sprouted), target tower pod and trigger, plus readyOn (sown, or today if planned, plus the late end of its sprouting window), freeOn (the trigger date, else the forecast for the pod it waits on), moveOn (the later of the two), startBy (freeOn less the sprouting window: sow by then), target (its zone and fit there: ideal | ok | outside), and for a pod with no target up to three suggestions (tower pods with a free date not aimed at by another seedling, in zones it suits, a zone step weighed as two weeks' wait). tower: each tower pod's forecast: basis empty (free now) | once (a head or bulb crop cut once: freeOn–freeBy is its first-harvest window from the sow date) | repeat (picked again and again: no date; it frees when it bolts or is pulled, so ask the person and use a date trigger) | unknown.`,
+    inputSchema: {},
+  }, async () => text(await caller.nursery.list()))
+
+  server.registerTool('stage_nursery', {
+    description: 'Put a plant in a nursery pod: the first empty one unless slot is given. Sown today unless planted_at says otherwise; planted_at null stages it as planned (not sown yet; list_nursery then gives its startBy). Optionally aim it at a tower pod (target_slot; take one from list_nursery suggestions) with a trigger: harvest (moves after trigger_slot, else the target, is cut) or date (moves on trigger_date); with none it moves when the target frees. Returns the pod as list_nursery shows it.',
+    inputSchema: {
+      plant: z.string().min(1).max(80).describe('Catalog id or name; other names are kept as given.'),
+      slot: z.number().int().min(1).max(NURSERY_PODS).optional(),
+      planted_at: z.string().nullable().optional().describe('Sow date, YYYY-MM-DD, not after today; null: planned, not sown yet.'),
+      status: z.enum(['planned', 'seeded', 'sprouted']).optional(),
+      target_slot: z.number().int().min(1).max(60).optional(),
+      trigger: z.enum(['harvest', 'date']).optional(),
+      trigger_slot: z.number().int().min(1).max(60).optional(),
+      trigger_date: z.string().optional().describe('YYYY-MM-DD, for trigger date.'),
+      notes: z.string().max(500).optional(),
+    },
+  }, async i => text(await caller.nursery.stage({ plant: i.plant, slot: i.slot, plantedAt: i.planted_at, status: i.status, targetSlot: i.target_slot, trigger: i.trigger, triggerSlot: i.trigger_slot, triggerDate: i.trigger_date, notes: i.notes })))
+
+  server.registerTool('update_nursery', {
+    description: 'Change a nursery pod: status sprouted once it is up, sow date, notes, or its target and trigger (null clears one). plant null or status empty clears the pod (a seedling that failed or was thrown out); to move one into the tower use transplant.',
+    inputSchema: {
+      slot: z.number().int().min(1).max(NURSERY_PODS),
+      plant: z.string().min(1).max(80).nullable().optional(),
+      planted_at: z.string().nullable().optional(),
+      status: z.enum(['empty', 'planned', 'seeded', 'sprouted']).optional(),
+      target_slot: z.number().int().min(1).max(60).nullable().optional(),
+      trigger: z.enum(['harvest', 'date']).nullable().optional(),
+      trigger_slot: z.number().int().min(1).max(60).nullable().optional(),
+      trigger_date: z.string().nullable().optional(),
+      notes: z.string().max(500).optional(),
+    },
+  }, async i => text(await caller.nursery.update({ slot: i.slot, plant: i.plant, plantedAt: i.planted_at, status: i.status, targetSlot: i.target_slot, trigger: i.trigger, triggerSlot: i.trigger_slot, triggerDate: i.trigger_date, notes: i.notes })))
+
+  server.registerTool('transplant', {
+    description: 'Record that the person moved a nursery seedling\'s yCube into a tower pod: the tower pod (tower_slot, default the seedling\'s target) takes its plant and nursery sow date (seeded, or growing if it had sprouted), and the nursery pod is cleared; other seedlings aimed at that pod lose their target. The tower pod must be empty (empty it with update_pod once its crop is cut) unless replace is true. Confirm the move with the person first.',
+    inputSchema: { nursery_slot: z.number().int().min(1).max(NURSERY_PODS), tower_slot: z.number().int().min(1).max(60).optional(), replace: z.boolean().optional() },
+  }, async i => text(await caller.nursery.transplant({ slot: i.nursery_slot, towerSlot: i.tower_slot, replace: i.replace ?? false })))
 
   server.registerTool('pod_health', {
     description: 'Per-pod growth verdicts from camera stills: green-area fraction and trend (growing / stalled / declining / unknown), from the primary analyser (see list_analyses). Use with `pods` to decide which slots need attention.',

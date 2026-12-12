@@ -192,6 +192,17 @@ for (const [name, make] of impls) {
       expect(() => store.pods.update(31, {}, 't')).toThrow()
     })
 
+    it('nursery: 10 slots seeded empty, updatable, and cleared field by field', () => {
+      store = make()
+      expect(store.nursery.list()).toHaveLength(10)
+      expect(store.nursery.list()[0]).toMatchObject({ slot: 1, plant: null, plantedAt: null, status: 'empty', notes: '', targetSlot: null, trigger: null, triggerSlot: null, triggerDate: null })
+      const p = store.nursery.update(4, { plant: 'Sage', plantedAt: '2026-12-01', status: 'seeded', targetSlot: 12, trigger: 'harvest', triggerSlot: 12 }, 't1')
+      expect(p).toEqual({ slot: 4, plant: 'Sage', plantedAt: '2026-12-01', status: 'seeded', notes: '', targetSlot: 12, trigger: 'harvest', triggerSlot: 12, triggerDate: null, updatedAt: 't1' })
+      store.nursery.update(4, { trigger: 'date', triggerSlot: null, triggerDate: '2027-01-10' }, 't2')
+      expect(store.nursery.list().find(x => x.slot === 4)).toMatchObject({ plant: 'Sage', trigger: 'date', triggerSlot: null, triggerDate: '2027-01-10', updatedAt: 't2' })
+      expect(() => store.nursery.update(11, {}, 't')).toThrow(/no nursery pod 11/)
+    })
+
     it('captures list newest first and prune keeps N', () => {
       store = make()
       for (let i = 0; i < 5; i++) store.captures.add({ id: `c${i}`, camera: 'upper', ts: `2026-01-0${i + 1}T00:00:00Z`, path: `/x/${i}.jpg`, bytes: 100 })
