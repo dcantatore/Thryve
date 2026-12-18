@@ -35,3 +35,4 @@ Format follows [sleepypod/core](https://sleepypod.github.io/) (`# ADR NNNN: Titl
 - [0031 Shared pod codes](0031-shared-pod-codes.md)
 - [0032 Outbound notifications](0032-outbound-notifications.md)
 - [0033 Readings from external sources](0033-external-readings.md) — proposed
+- [0034 Events for charts](0034-events.md) — proposed
