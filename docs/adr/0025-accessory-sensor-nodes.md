@@ -2,14 +2,14 @@
 type: "Decision record"
 title: "ADR 0025: Accessory sensor nodes"
 description: "Add-on probes live on a separate sensors-only hald outside the unit, which names its parent unit and which core merges into that unit behind HalClient. First use: an external pH probe."
-status: "draft"
+status: "deprecated"
 generated: {"by": "claude/opus-5.5", "at": "2026-11-05T00:00:00+00:00"}
 sources: [{"resource": "/adr/0004-two-tier-hal-core.md", "title": "ADR 0004: Two tiers — a hardware daemon and a core"}, {"resource": "/adr/0007-hal-contract.md", "title": "ADR 0007: HAL contract v1"}, {"resource": "/adr/0012-deployment-and-trust.md", "title": "ADR 0012: Deployment and trust model"}, {"resource": "/adr/0014-auto-dosing-safety.md", "title": "ADR 0014: Auto-dosing safety"}, {"resource": "/adr/0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "/hardware/hal.md", "title": "hald reference"}, {"resource": "https://atlas-scientific.com/carrier-boards/electrically-isolated-usb-ezo-carrier-board/", "title": "Atlas Gen 2 Electrically Isolated USB EZO Carrier Board"}]
 ---
 
 # ADR 0025: Accessory sensor nodes
 
-**Status:** Proposed
+**Status:** Superseded by [ADR 0033](0033-external-readings.md)
 **Date:** 2026-11-05
 
 ## Context
@@ -238,3 +238,13 @@ Nothing here has run on real hardware:
 6. Build the box, then mark this ADR accepted.
 7. When a node needs it: the serial transport and non-Pi packaging from
    *Buses*.
+
+## Amendment (2026-12-17): superseded by ADR 0033
+
+None of this was built. The pH and EC box became its own product,
+[seedypod/sensors](https://github.com/seedypod/sensors), and posts its readings
+to core over a token-authenticated REST endpoint instead of running a second
+`hald` ([ADR 0033](0033-external-readings.md)). The rules that carry over: an
+offline or stale source leaves the snapshot, the unit's own probe wins a
+duplicate quantity, nothing on the pump's safety path reads an outside
+reading, and dosing from outside needs its own decision.

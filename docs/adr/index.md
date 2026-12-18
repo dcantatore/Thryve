@@ -26,7 +26,7 @@ Format follows [sleepypod/core](https://sleepypod.github.io/) (`# ADR NNNN: Titl
 - [0022 Harvest outlook from the camera, with optional plant profiles](0022-harvest-outlook.md)
 - [0023 HomeKit bridge and per-unit identity](0023-homekit.md)
 - [0024 Pod planner and Gardyn plant catalog](0024-pod-planner.md)
-- [0025 Accessory sensor nodes](0025-accessory-sensor-nodes.md) — proposed
+- [0025 Accessory sensor nodes](0025-accessory-sensor-nodes.md) — superseded by 0033
 - [0026 One-click update from the web UI](0026-web-update.md)
 - [0027 Cameras in HomeKit and Home Assistant](0027-camera-exposure.md)
 - [0028 Camera capture format for image analysis](0028-camera-capture-format.md) — proposed
@@ -34,3 +34,4 @@ Format follows [sleepypod/core](https://sleepypod.github.io/) (`# ADR NNNN: Titl
 - [0030 Grow protocols](0030-grow-protocols.md) — proposed
 - [0031 Shared pod codes](0031-shared-pod-codes.md)
 - [0032 Outbound notifications](0032-outbound-notifications.md)
+- [0033 Readings from external sources](0033-external-readings.md) — proposed
