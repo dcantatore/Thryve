@@ -69,12 +69,19 @@ export interface ChartMarker {
   label: string
 }
 
+/** A shaded stretch between two fractional point indexes, behind the lines; `className` colours it, and may make it a strip. */
+export interface ChartSpan {
+  from: number
+  to: number
+  className: string
+}
+
 /**
  * Fluid-width sparkline/line chart. Non-finite points are skipped. Passing
  * `xLabel` turns on the hover readout: the label for the point under the
  * pointer and each series' value there (through `format`, default 1 decimal).
  */
-export function LineChart({ series, min, max, height = 80, className, xLabel, format = v => v.toFixed(1), guides = [], markers = [] }: {
+export function LineChart({ series, min, max, height = 80, className, xLabel, format = v => v.toFixed(1), guides = [], markers = [], spans = [] }: {
   series: LineSeries[]
   min?: number
   max?: number
@@ -84,6 +91,7 @@ export function LineChart({ series, min, max, height = 80, className, xLabel, fo
   format?: (value: number, series: number) => string
   guides?: ChartGuide[]
   markers?: ChartMarker[]
+  spans?: ChartSpan[]
 }) {
   const width = 300
   const hover = useHoverFraction()
@@ -110,7 +118,7 @@ export function LineChart({ series, min, max, height = 80, className, xLabel, fo
   const labelled = guides.filter(g => g.label)
   // Bands are HTML under the plot, so their pattern doesn't stretch with the viewBox.
   const banded = guides.filter(g => g.below)
-  const bare = !xLabel && markers.length === 0 && labelled.length === 0 && banded.length === 0
+  const bare = !xLabel && markers.length === 0 && labelled.length === 0 && banded.length === 0 && spans.length === 0
   const svg = (
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className={cn('block', !bare && 'relative', bare && className)}>
       {guides.map(g => (
@@ -175,6 +183,9 @@ export function LineChart({ series, min, max, height = 80, className, xLabel, fo
     <div className={cn('relative', className)} onPointerMove={xLabel ? hover.onPointerMove : undefined} onPointerLeave={xLabel ? hover.onPointerLeave : undefined}>
       {banded.map(g => (
         <div key={`band-${g.value}`} aria-hidden data-testid="chart-band" className={cn('pointer-events-none absolute inset-x-0', g.below)} style={{ top: yOf(g.value), height: Math.max(0, yOf(lo) - yOf(g.value)) }} />
+      ))}
+      {spans.map(sp => (
+        <div key={`span-${sp.from}-${sp.to}-${sp.className}`} aria-hidden data-testid="chart-span" className={cn('pointer-events-none absolute inset-y-0', sp.className)} style={{ left: `${xPct(sp.from)}%`, width: `${xPct(sp.to) - xPct(sp.from)}%` }} />
       ))}
       {svg}
       {labelled.map(g => (

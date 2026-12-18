@@ -65,6 +65,29 @@ describe('TimeChart', () => {
   })
 })
 
+describe('TimeChart shading', () => {
+  it('shades spans behind the lines where they fall inside the range, clipped to it', () => {
+    render(
+      <TimeChart
+        series={[{ name: 'pH', points: [{ x: 0, y: 6 }, { x: 50, y: 6.2 }, { x: 100, y: 6.1 }] }]}
+        maxBins={3}
+        spans={[{ from: -50, to: 25, className: 'light' }, { from: 50, to: 75, className: 'pump' }, { from: 150, to: 200, className: 'later' }, { from: -20, to: -10, className: 'earlier' }]}
+      />,
+    )
+    const spans = screen.getAllByTestId('chart-span')
+    expect(spans.map(s => [s.className.includes('light') ? 'light' : 'pump', s.style.left, s.style.width])).toEqual([['light', '0%', '25%'], ['pump', '50%', '25%']])
+    // Under the lines, and out of the way of the pointer and of a screen reader.
+    expect(spans[0]?.getAttribute('aria-hidden')).toBe('true')
+    expect(spans[0]?.className).toContain('pointer-events-none')
+    expect(spans[0]?.compareDocumentPosition(document.querySelector('svg') as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('draws none when given none', () => {
+    render(<TimeChart series={[{ name: 'pH', points: [{ x: 0, y: 6 }, { x: 100, y: 6.1 }] }]} />)
+    expect(screen.queryByTestId('chart-span')).toBeNull()
+  })
+})
+
 describe('TrendCard', () => {
   beforeEach(() => {
     asked.length = 0

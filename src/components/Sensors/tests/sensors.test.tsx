@@ -17,6 +17,7 @@ const { q, mutations, mutationError, invalidate, useMutation, history } = vi.hoi
     devices: { data: undefined as DeviceInventory | undefined },
     latest: { data: undefined as Record<string, { value: number, unit: string }> | undefined },
     external: { data: undefined as Source[] | undefined, error: null as Error | null, calls: [] as unknown[] },
+    events: { data: undefined as unknown, error: null as Error | null, calls: [] as unknown[] },
   }
   const mutations = { addSensor: vi.fn(), removeSensor: vi.fn(), calibrate: vi.fn() }
   const mutationError = { current: null as Error | null }
@@ -71,10 +72,16 @@ vi.mock('@/src/utils/trpc', () => ({
     },
     devices: { list: { useQuery: () => q.devices }, addSensor: { useMutation: useMutation('addSensor') }, removeSensor: { useMutation: useMutation('removeSensor') } },
     sensors: { latest: { useQuery: () => q.latest }, calibrate: { useMutation: useMutation('calibrate') } },
-    telemetry: { history: { useQuery: (input: unknown) => {
-      history.calls.push(input)
-      return { data: history.data, isLoading: false, error: history.error }
-    } } },
+    telemetry: {
+      history: { useQuery: (input: unknown) => {
+        history.calls.push(input)
+        return { data: history.data, isLoading: false, error: history.error }
+      } },
+      events: { useQuery: (input: unknown) => {
+        q.events.calls.push(input)
+        return q.events
+      } },
+    },
   },
 }))
 
@@ -100,6 +107,7 @@ beforeEach(() => {
   q.devices.data = { sensors: [builtIn, added, absent], addable: [ph, ec] }
   q.latest.data = { ph: { value: 6.1, unit: 'pH' }, air_temp: { value: 22.5, unit: '°C' } }
   q.external = { data: [], error: null, calls: [] }
+  q.events = { data: { from: '2026-10-31T06:00:00Z', to: '2026-10-31T12:00:00Z', events: [{ kind: 'light', start: '2026-10-31T10:15:00Z', end: null, level: 1 }], truncated: false, lightSince: '2026-10-01T00:00:00Z' }, error: null, calls: [] }
   mutationError.current = null
   for (const m of Object.values(mutations)) m.mockReset()
   invalidate.mockReset()
@@ -236,11 +244,47 @@ describe('SensorsPage', () => {
     expect(q.external.calls.at(-1)).toEqual([undefined, { refetchInterval: 30_000 }])
   })
 
+  it('charts an external source\'s pH and EC over time with the light and pump behind them, and nothing without a source', () => {
+    render(<SensorsPage />)
+    // The unit's own pH probe and no source: nothing new.
+    expect(screen.queryByRole('region', { name: 'Water quality over time' })).toBeNull()
+    expect(q.events.calls).toEqual([])
+    cleanup()
+    q.external.data = [
+      // Revoked and quiet: its history is still its history.
+      { ...source, id: 1, sensors: ['ec', 'water_temp'], revokedAt: '2026-10-30T10:00:00Z' },
+      // The unit's own pH probe wins, so pH isn't this source's to chart.
+      { ...source, id: 2, name: 'Other box', sensors: ['ph'] },
+    ]
+    render(<SensorsPage />)
+    const chart = within(screen.getByRole('region', { name: 'Water quality over time' }))
+    expect(chart.getByTestId('quality-ec')).toBeTruthy()
+    expect(chart.queryByTestId('quality-ph')).toBeNull()
+    expect(chart.getByLabelText('Shading').textContent).toBe('Light on')
+    expect(chart.getAllByTestId('chart-span')).toHaveLength(1)
+    // The page's range drives it, with the tiles.
+    expect(q.events.calls.at(-1)).toEqual({ hours: 24 })
+    fireEvent.click(screen.getByRole('tab', { name: '7d' }))
+    expect(q.events.calls.at(-1)).toEqual({ hours: 168 })
+  })
+
+  it('keeps the range picker for a source\'s chart when nothing on the unit is reading', () => {
+    q.devices.data = { sensors: [], addable: [ph, ec] }
+    q.latest.data = {}
+    q.external.data = [{ ...source, sensors: ['ph', 'ec'], lastPostAt: '2026-10-29T08:00:00Z' }]
+    render(<SensorsPage />)
+    expect(screen.getByRole('tablist', { name: 'History range' })).toBeTruthy()
+    const chart = within(screen.getByRole('region', { name: 'Water quality over time' }))
+    expect(chart.getByTestId('quality-ph')).toBeTruthy()
+    expect(chart.getByTestId('quality-ec')).toBeTruthy()
+  })
+
   it('holds external tiles back until the unit\'s own devices are known', () => {
     q.devices.data = undefined
     q.external.data = [{ ...source, sensors: ['ph'] }]
     render(<SensorsPage />)
     expect(screen.queryByText('from Tank box')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Water quality over time' })).toBeNull()
   })
 
   it('says when the external sources can\'t be loaded', () => {
