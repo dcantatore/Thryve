@@ -45,7 +45,7 @@ function readingsPath(): PathItem {
         400: refusal('The body isn\'t JSON of this shape'),
         401: refusal('The token is missing, unknown or revoked'),
         413: refusal('Over 1,000 readings or 1 MB'),
-        503: refusal('The unit\'s clock isn\'t set yet; send the batch again'),
+        503: refusal('Send the batch again; what was taken of it is stored once. The unit\'s clock hasn\'t been set by a time server and it has just started or some readings are ahead of it, or its card refused the history'),
       },
     },
   }

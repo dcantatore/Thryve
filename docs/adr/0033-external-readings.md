@@ -131,7 +131,8 @@ Decided while building steps 1 to 3 (2026-12-18):
 - **While the unit's clock isn't set** (a Pi has no RTC, and waits for NTP
   after a power cut) the endpoint answers `503`, so a device sends the batch
   again. Refusing every reading as
-  "in the future" would lose them.
+  "in the future" would lose them. Amended below: three minutes of uptime
+  end this wait, and don't make the clock right.
 - **Sanity.** A pH outside 0–14 or a negative EC is refused.
 - **Home Assistant and HomeKit don't show these readings yet.** `hald`
   publishes the unit's sensors to Home Assistant itself, and core's bridge
@@ -151,6 +152,49 @@ Decided while building steps 4 and 5 (2026-12-18):
 - **Closing the token before copying it asks first.** Over plain HTTP the
   browser offers no clipboard, so the token can also be selected and copied
   by hand.
+
+Decided in review (2026-12-18):
+
+- **A `503` means "send this batch again"**, and what core took of it is
+  stored once however often it comes. A device moves past a reading on any
+  `2xx`, taken or refused, and never sends it again, so core answers `2xx`
+  only for what it has really settled. There are three cases.
+- **Just booted, clock not set:** nothing is read (as above). This lasts until
+  a time server answers, or three minutes of uptime, the wait the scheduler
+  uses so an offline unit still waters.
+- **Readings ahead of a clock no time server has set.** After those three
+  minutes the clock may still be hours behind (a power cut, Wi-Fi slow to
+  come back). A device with the right time would have every reading refused
+  as "more than 5 minutes ahead", for good. So that refusal is final only
+  once `systemd-timesyncd` has synchronised since boot. Until then such
+  readings are left with the device: the batch is answered `503`, the
+  readings that aren't ahead are stored as history, and none becomes current,
+  because two clocks that disagree can't say what is current. Where there is
+  no `systemd-timesyncd` to ask (a dev machine, the simulator, another time
+  daemon) the clock is taken to be right.
+- **A unit that never reaches a time server** takes readings as before while
+  the device's clock isn't more than 5 minutes ahead of its own. If it is, the
+  device keeps getting `503` and keeps its readings; each is stored as history
+  once the unit's clock has caught up with it, and the tile doesn't show. The
+  fix is to set either clock. Before, these were refused and dropped.
+- **History the card refused.** A batch with readings too old to be current is
+  written at once; if that write fails the answer is `503`, not counts. The
+  rows stay in memory for the next flush, as the unit's own do (ADR 0021), and
+  the same batch sent again adds none twice. Live readings still wait for the
+  recorder's flush.
+- **The source is read again once the body is in.** A source revoked while its
+  post was on the way gets `401`, and two posts from one source at once each
+  add to what it owns.
+- **A converted value is rounded** like the unit's own: °F to two decimals of
+  °C, µS/cm to a whole µS/cm. A value that overflows in conversion is
+  refused, and so is an EC below zero by any amount.
+- **A probe on the unit is held to the unit's pace.** A source goes on owning
+  a quantity after a probe on the unit takes it over; Home and the sidebar
+  give that probe's reading 30 s, and each reading shown together its own
+  limit.
+- **The token belongs to the page, not the dialog.** Closing the Add dialog
+  while the unit answers still shows the token, and one source is made at a
+  time.
 
 ## Implementation order
 

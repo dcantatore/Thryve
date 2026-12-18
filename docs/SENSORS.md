@@ -126,14 +126,15 @@ refuses the batch.
 | Field | |
 |---|---|
 | `sensor` | `ph`, `ec` or `water_temp`. Anything else is refused. |
-| `value`, `unit` | pH in `pH`; EC in `mS/cm` or `µS/cm`; water temperature in `°C` or `°F`. The unit stores pH, mS/cm and °C and converts the others. A pH outside 0 to 14 or a negative EC is refused. |
+| `value`, `unit` | pH in `pH`; EC in `mS/cm` or `µS/cm`; water temperature in `°C` or `°F`. The unit stores pH, mS/cm and °C and converts the others, °F to two decimals. A pH outside 0 to 14 or a negative EC is refused. |
 | `ts` | When it was read: ISO 8601 with an offset (`Z` or `+01:00`). Required. |
 | `source.model` | Optional. What the device is; shown in the list. |
 | `source.interval_s` | Optional. How often the device reads, in seconds. Default 60. |
 | `calibrated` | Optional. When each probe was last calibrated, by sensor. |
 
 Limits: 1,000 readings or 1 MB per request. A reading more than 5 minutes
-ahead of the unit's clock is refused. Older readings are taken as history, so
+ahead of the unit's clock is refused, once a time server has set that clock;
+until then the answer is `503`. Older readings are taken as history, so
 a device can catch up after an outage, back to 90 days. Sending a batch twice
 adds nothing.
 
@@ -143,7 +144,7 @@ adds nothing.
 | `400` | The body isn't JSON or isn't a batch. |
 | `401` | No token, an unknown one, or a revoked source. |
 | `413` | Over 1,000 readings or 1 MB. Send fewer per request. |
-| `503` | The unit's clock isn't set yet (after a power cut, until it reaches a time server). Send the batch again later. |
+| `503` | Send the batch again later; anything the unit took of it is stored once. The unit's clock isn't set yet (after a power cut, until it reaches a time server) and it has just started or some readings are ahead of it, or its card refused the history. |
 
 The token goes in clear over plain HTTP, like the rest of the unit's API on
 your network. The endpoint takes only the source's token:
