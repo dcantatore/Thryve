@@ -53,6 +53,14 @@ describe('externalSources router', () => {
     expect((await c.externalSources.create({ name: 'Other' })).token).not.toBe(made.token)
   })
 
+  it('gives a name asked for twice at once to one source only', async () => {
+    const { c } = unit()
+    const made = await Promise.allSettled([c.externalSources.create({ name: 'Tank' }), c.externalSources.create({ name: 'tank' })])
+    expect(made.map(m => m.status)).toEqual(['fulfilled', 'rejected'])
+    expect((made[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'CONFLICT', message: 'another external source is called tank' })
+    expect((await c.externalSources.list()).map(s => s.name)).toEqual(['Tank'])
+  })
+
   it('wants a name of 1 to 40 characters that no other live source has', async () => {
     const { c } = unit()
     await expect(c.externalSources.create({ name: '   ' })).rejects.toMatchObject({ code: 'BAD_REQUEST' })

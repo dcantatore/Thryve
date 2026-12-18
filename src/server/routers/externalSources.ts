@@ -60,9 +60,11 @@ export const externalSourcesRouter = router({
     .input(z.object({ name: Name }))
     .output(z.object({ source: Source, token: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      nameFree(ctx, input.name)
       const token = newSourceToken()
-      const source = ctx.store.externalSources.add({ name: input.name, tokenHash: await hashToken(token) }, (ctx.now?.() ?? new Date()).toISOString())
+      const tokenHash = await hashToken(token)
+      // After the hash, with nothing awaited before the insert: two requests for one name can't both find it free.
+      nameFree(ctx, input.name)
+      const source = ctx.store.externalSources.add({ name: input.name, tokenHash }, (ctx.now?.() ?? new Date()).toISOString())
       ctx.events.emit({ kind: 'mutation', path: 'externalSources' })
       return { source: publicView(source), token }
     }),
