@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { and, asc, desc, eq, gt, gte, lt, lte, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, notInArray, or, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url'
 import type { SensorId } from '../hardware/contract'
 import type { AutomationRule } from '../autopilot/types'
 import * as t from '../db/schema'
-import { downsample } from './memory'
-import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
-import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
+import { downsample, pointKey } from './memory'
+import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
+import { DEFAULT_SETTINGS, LAST_POST_WRITE_MS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
 
 export interface SqliteStoreOptions {
   /** File path or ':memory:'. */
@@ -24,6 +24,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 /** About ten hours of a stock unit's rows, under 1 MB: enough to ride out a bad card without growing on a 426 MB board. */
 export const MAX_HELD_TELEMETRY = 5_000
+/** How many times `telemetry.addOnce` looks up in one query. */
+const ONCE_SLICE = 500
 
 /**
  * Migrations live in src/db/migrations. From source (vitest/tsx) that is next
@@ -51,6 +53,8 @@ export class SqliteStore implements Store {
   private readonly liveDetail = new Map<number, string>()
   /** Each analyser's newest version with rows, once read: a series asks per pod, and the scan for it takes seconds on the unit. */
   private readonly latestVersions = new Map<string, number | null>()
+  /** External sources' last posts their rows don't hold yet, by source id (ADR-0021). */
+  private readonly heldPosts = new Map<number, string>()
 
   constructor(opts: SqliteStoreOptions) {
     // better-sqlite3 creates the file but not its directory; a fresh install has no ./data yet.
@@ -279,6 +283,20 @@ export class SqliteStore implements Store {
       const held = this.heldTelemetry.filter(p => p.sensor === sensor && p.ts >= fromTs && p.ts <= toTs)
       return downsample(held.length ? [...rows, ...held].sort((a, b) => a.ts.localeCompare(b.ts)) : rows, maxPoints)
     },
+    addOnce: (pts: TelemetryPoint[]): number => {
+      const seen = new Set(this.heldTelemetry.map(pointKey))
+      for (const sensor of new Set(pts.map(p => p.sensor))) {
+        const times = pts.filter(p => p.sensor === sensor).map(p => p.ts)
+        // In slices: a full batch is 1,000 times, and each is a bound variable.
+        for (let i = 0; i < times.length; i += ONCE_SLICE) {
+          const stored = this.db.select({ ts: t.telemetry.ts }).from(t.telemetry).where(and(eq(t.telemetry.sensor, sensor), inArray(t.telemetry.ts, times.slice(i, i + ONCE_SLICE)))).all()
+          for (const r of stored) seen.add(pointKey({ sensor, ts: r.ts, value: 0 }))
+        }
+      }
+      const fresh = pts.filter(p => !seen.has(pointKey(p)) && seen.add(pointKey(p)))
+      this.telemetry.add(fresh)
+      return fresh.length
+    },
     flush: (): void => {
       if (this.heldTelemetry.length === 0) return
       try {
@@ -303,6 +321,45 @@ export class SqliteStore implements Store {
       }, 0))()
     },
     oldestTs: (): string | null => this.db.select({ ts: t.telemetry.ts }).from(t.telemetry).orderBy(asc(t.telemetry.id)).limit(1).get()?.ts ?? null,
+  }
+
+  externalSources = {
+    list: (): ExternalSource[] => this.db.select().from(t.externalSources).orderBy(asc(t.externalSources.id)).all().map(r => this.rowToSource(r)),
+    get: (id: number): ExternalSource | null => {
+      const r = this.db.select().from(t.externalSources).where(eq(t.externalSources.id, id)).get()
+      return r ? this.rowToSource(r) : null
+    },
+    add: (s: { name: string, tokenHash: string }, ts: string): ExternalSource =>
+      this.rowToSource(this.db.insert(t.externalSources).values({ ...s, createdAt: ts }).returning().get()),
+    update: (id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated'>>): ExternalSource | null => {
+      const { sensors, calibrated, ...rest } = patch
+      const held = this.heldPosts.get(id)
+      const r = this.db.update(t.externalSources).set({ ...rest, ...(sensors && { sensors: JSON.stringify(sensors) }), ...(calibrated && { calibrated: JSON.stringify(calibrated) }), ...(held && { lastPostAt: held }) })
+        .where(eq(t.externalSources.id, id)).returning().get()
+      if (!r) return null
+      this.heldPosts.delete(id)
+      return this.rowToSource(r)
+    },
+    posted: (id: number, ts: string): void => {
+      const r = this.db.select({ lastPostAt: t.externalSources.lastPostAt }).from(t.externalSources).where(eq(t.externalSources.id, id)).get()
+      if (!r) return
+      if (r.lastPostAt && Date.parse(ts) - Date.parse(r.lastPostAt) < LAST_POST_WRITE_MS) {
+        this.heldPosts.set(id, ts)
+        return
+      }
+      this.heldPosts.delete(id)
+      this.db.update(t.externalSources).set({ lastPostAt: ts }).where(eq(t.externalSources.id, id)).run()
+    },
+  }
+
+  private rowToSource(r: typeof t.externalSources.$inferSelect): ExternalSource {
+    return { ...r, lastPostAt: this.heldPosts.get(r.id) ?? r.lastPostAt, sensors: JSON.parse(r.sensors) as SensorId[], calibrated: JSON.parse(r.calibrated) as ExternalSource['calibrated'] }
+  }
+
+  /** Writes the last posts still held, so a clean stop loses none. */
+  private flushPosts(): void {
+    for (const [id, lastPostAt] of this.heldPosts) this.db.update(t.externalSources).set({ lastPostAt }).where(eq(t.externalSources.id, id)).run()
+    this.heldPosts.clear()
   }
 
   counters = {
@@ -562,6 +619,7 @@ export class SqliteStore implements Store {
 
   close(): void {
     this.telemetry.flush()
+    this.flushPosts()
     this.sqlite.close()
   }
 

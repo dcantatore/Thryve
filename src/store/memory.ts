@@ -1,5 +1,5 @@
 import type { SensorId } from '../hardware/contract'
-import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
+import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
 import type { AutomationRule } from '../autopilot/types'
 import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
 
@@ -35,6 +35,7 @@ export class MemoryStore implements Store {
   private readonly boxReads = new Map<number, PodBoxRead>()
   private readonly tankRows: TankAction[] = []
   private nextTankId = 1
+  private readonly sourceRows: ExternalSource[] = []
 
   constructor(podCount = 30) {
     const ts = new Date(0).toISOString()
@@ -245,8 +246,15 @@ export class MemoryStore implements Store {
       this.points.push(...pts)
     },
     range: (sensor: SensorId, fromTs: string, toTs: string, maxPoints = 500): TelemetryPoint[] => {
-      const rows = this.points.filter(p => p.sensor === sensor && p.ts >= fromTs && p.ts <= toTs)
+      // By time, as SqliteStore reads them: a source's backlog (ADR 0033) arrives after newer rows.
+      const rows = this.points.filter(p => p.sensor === sensor && p.ts >= fromTs && p.ts <= toTs).sort((a, b) => a.ts.localeCompare(b.ts))
       return downsample(rows, maxPoints)
+    },
+    addOnce: (pts: TelemetryPoint[]): number => {
+      const seen = new Set(this.points.map(pointKey))
+      const fresh = pts.filter(p => !seen.has(pointKey(p)) && seen.add(pointKey(p)))
+      this.points.push(...fresh)
+      return fresh.length
     },
     flush: (): void => {
       // nothing is held
@@ -264,6 +272,29 @@ export class MemoryStore implements Store {
       return before - this.points.length
     },
     oldestTs: (): string | null => this.points[0]?.ts ?? null,
+  }
+
+  externalSources = {
+    list: (): ExternalSource[] => this.sourceRows.map(clone),
+    get: (id: number): ExternalSource | null => {
+      const r = this.sourceRows.find(s => s.id === id)
+      return r ? clone(r) : null
+    },
+    add: (s: { name: string, tokenHash: string }, ts: string): ExternalSource => {
+      const row: ExternalSource = { id: this.sourceRows.length + 1, ...s, createdAt: ts, revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, calibrated: {} }
+      this.sourceRows.push(row)
+      return clone(row)
+    },
+    update: (id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated'>>): ExternalSource | null => {
+      const r = this.sourceRows.find(s => s.id === id)
+      if (!r) return null
+      Object.assign(r, clone(patch))
+      return clone(r)
+    },
+    posted: (id: number, ts: string): void => {
+      const r = this.sourceRows.find(s => s.id === id)
+      if (r) r.lastPostAt = ts
+    },
   }
 
   counters = {
@@ -540,6 +571,9 @@ export function downsample<T>(rows: T[], max: number): T[] {
   for (let i = 0; i < max; i++) out.push(rows[Math.floor(i * stride)] as T)
   return out
 }
+
+/** What makes two telemetry points the same reading. */
+export const pointKey = (p: TelemetryPoint): string => `${p.sensor} ${p.ts}`
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T

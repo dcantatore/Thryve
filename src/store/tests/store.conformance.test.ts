@@ -9,6 +9,7 @@ import { createEventBus } from '../../lib/eventBus'
 import { Recorder } from '../../telemetry/recorder'
 import { MemoryStore } from '../memory'
 import { defaultMigrationsFolder, MAX_HELD_TELEMETRY, SqliteStore } from '../sqlite'
+import { LAST_POST_WRITE_MS } from '../types'
 import type { AnalysisRow, PodLabel, PodLabelValue, Store, TelemetryPoint } from '../types'
 
 const impls: [string, () => Store][] = [
@@ -379,6 +380,59 @@ for (const [name, make] of impls) {
       expect(store.flash.since('2026-10-01T00:00:00Z').map(s => s.sectors)).toEqual([100, 300])
       expect(store.flash.prune('2026-10-02T00:00:00Z')).toBe(1)
       expect(store.flash.since('2000-01-01T00:00:00Z')).toHaveLength(1)
+    })
+
+    it('telemetry adds a point once per sensor and time, whether the first is held or stored', () => {
+      store = make()
+      const p = (min: number, sensor: TelemetryPoint['sensor'] = 'ph', value = 6): TelemetryPoint => ({ ts: `2026-01-01T00:0${min}:00.000Z`, sensor, value })
+      const all = (sensor: TelemetryPoint['sensor']) => store.telemetry.range(sensor, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z').map(r => [r.ts.slice(14, 16), r.value])
+      expect(store.telemetry.addOnce([p(1), p(2), p(1, 'ph', 9), p(1, 'ec', 1.4)])).toBe(3)
+      // Held: the same batch again adds nothing.
+      expect(store.telemetry.addOnce([p(1), p(2), p(1, 'ec', 1.4)])).toBe(0)
+      store.telemetry.flush()
+      // Stored: nor now, and a new time among old ones is the only one taken.
+      expect(store.telemetry.addOnce([p(2), p(3), p(1, 'ec', 2)])).toBe(1)
+      expect(store.telemetry.addOnce([])).toBe(0)
+      store.telemetry.flush()
+      expect(all('ph')).toEqual([['01', 6], ['02', 6], ['03', 6]])
+      expect(all('ec')).toEqual([['01', 1.4]])
+      // An older point added later reads back in its place.
+      expect(store.telemetry.addOnce([p(0, 'ph', 5)])).toBe(1)
+      expect(all('ph')[0]).toEqual(['00', 5])
+      // A point from `add` counts as there too, and more than one lookup's worth is all looked up.
+      store.telemetry.add([p(5)])
+      const many = Array.from({ length: 1200 }, (_, i): TelemetryPoint => ({ ts: new Date(Date.UTC(2026, 1, 1) + i * 60_000).toISOString(), sensor: 'water_temp', value: i }))
+      expect(store.telemetry.addOnce([p(5), ...many])).toBe(1200)
+      store.telemetry.flush()
+      expect(store.telemetry.addOnce(many)).toBe(0)
+    })
+
+    it('external sources add, list oldest first, patch and keep their last post (ADR 0033)', () => {
+      store = make()
+      expect(store.externalSources.list()).toEqual([])
+      const box = store.externalSources.add({ name: 'pH box', tokenHash: 'aa' }, '2026-12-17T10:00:00.000Z')
+      expect(box).toEqual({ id: box.id, name: 'pH box', tokenHash: 'aa', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, calibrated: {} })
+      const esp = store.externalSources.add({ name: 'ESPHome', tokenHash: 'bb' }, '2026-12-17T11:00:00.000Z')
+      expect(store.externalSources.list().map(s => s.name)).toEqual(['pH box', 'ESPHome'])
+      expect(store.externalSources.get(esp.id)?.tokenHash).toBe('bb')
+      expect(store.externalSources.get(99)).toBeNull()
+      expect(store.externalSources.update(99, { name: 'x' })).toBeNull()
+
+      const patched = store.externalSources.update(box.id, { sensors: ['ph', 'ec'], model: 'seedypod-sensors 0.1.0', intervalS: 60, calibrated: { ph: '2026-12-15T09:00:00.000Z' } })
+      expect(patched).toMatchObject({ name: 'pH box', sensors: ['ph', 'ec'], model: 'seedypod-sensors 0.1.0', intervalS: 60, calibrated: { ph: '2026-12-15T09:00:00.000Z' }, revokedAt: null })
+      expect(store.externalSources.update(box.id, { name: 'Tank box' })).toMatchObject({ name: 'Tank box', sensors: ['ph', 'ec'], intervalS: 60 })
+      expect(store.externalSources.update(box.id, { revokedAt: '2026-12-18T00:00:00.000Z' })?.revokedAt).toBe('2026-12-18T00:00:00.000Z')
+      expect(store.externalSources.get(esp.id)).toMatchObject({ name: 'ESPHome', sensors: [], revokedAt: null })
+      // What comes back is a copy: changing it changes nothing stored.
+      store.externalSources.get(box.id)?.sensors.push('water_temp')
+      expect(store.externalSources.get(box.id)?.sensors).toEqual(['ph', 'ec'])
+
+      store.externalSources.posted(box.id, '2026-12-17T12:00:00.000Z')
+      store.externalSources.posted(box.id, '2026-12-17T12:01:00.000Z')
+      store.externalSources.posted(99, '2026-12-17T12:01:00.000Z')
+      expect(store.externalSources.get(box.id)?.lastPostAt).toBe('2026-12-17T12:01:00.000Z')
+      expect(store.externalSources.list().map(s => s.lastPostAt)).toEqual(['2026-12-17T12:01:00.000Z', null])
+      expect(store.externalSources.update(box.id, { name: 'Box' })?.lastPostAt).toBe('2026-12-17T12:01:00.000Z')
     })
 
     it('tank actions add, list newest first by when they were done, filter by kind, and remove (ADR-0029)', () => {
@@ -859,6 +913,36 @@ describe('SqliteStore on disk', () => {
       expect(card.prepare('SELECT detail FROM alerts').get()).toEqual({ detail: 'lower camera returned 0 bytes' })
       expect(store.alerts.list({ activeOnly: true })[0]?.detail).toBe('lower camera returned 0 bytes')
       store.close()
+    }))
+
+    it('holds a source\'s last post off the card for 15 minutes, and writes it with the row\'s next change or on close', onDisk(({ url, store, card, walBytes }) => {
+      const s = store.externalSources.add({ name: 'pH box', tokenHash: 'aa' }, '2026-12-17T10:00:00.000Z')
+      const row = () => (card.prepare('SELECT lastPostAt FROM external_sources WHERE id = ?').get(s.id) as { lastPostAt: string | null }).lastPostAt
+      const at = (ms: number) => new Date(Date.parse('2026-12-17T10:00:00.000Z') + ms).toISOString()
+      // The first is written, so a source that has posted never reads as one that hasn't.
+      store.externalSources.posted(s.id, at(0))
+      expect(row()).toBe(at(0))
+      const before = walBytes()
+      for (let min = 1; min < 15; min++) store.externalSources.posted(s.id, at(min * 60_000))
+      store.externalSources.posted(s.id, at(LAST_POST_WRITE_MS - 1))
+      expect(walBytes()).toBe(before)
+      expect(row()).toBe(at(0))
+      expect(store.externalSources.get(s.id)?.lastPostAt).toBe(at(LAST_POST_WRITE_MS - 1))
+      // 15 minutes behind: this one goes to the card.
+      store.externalSources.posted(s.id, at(LAST_POST_WRITE_MS))
+      expect(row()).toBe(at(LAST_POST_WRITE_MS))
+      expect(store.externalSources.get(s.id)?.lastPostAt).toBe(at(LAST_POST_WRITE_MS))
+      // A held one rides along with the row's next change.
+      store.externalSources.posted(s.id, at(LAST_POST_WRITE_MS + 60_000))
+      store.externalSources.update(s.id, { sensors: ['ph'] })
+      expect(row()).toBe(at(LAST_POST_WRITE_MS + 60_000))
+      // And a clean stop writes what is still held.
+      store.externalSources.posted(s.id, at(LAST_POST_WRITE_MS + 120_000))
+      expect(row()).toBe(at(LAST_POST_WRITE_MS + 60_000))
+      store.close()
+      const after = new SqliteStore({ url })
+      expect(after.externalSources.list()).toMatchObject([{ name: 'pH box', tokenHash: 'aa', sensors: ['ph'], lastPostAt: at(LAST_POST_WRITE_MS + 120_000) }])
+      after.close()
     }))
 
     it('holds telemetry off the card, and serves it without a write', onDisk(({ store, card, walBytes }) => {

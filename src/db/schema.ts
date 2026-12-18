@@ -400,3 +400,21 @@ export const plans = sqliteTable('plans', {
   /** Sow reminders already raised, JSON string[]. */
   issued: text().notNull().default('[]'),
 })
+
+/** Devices registered to post readings to `POST /api/readings` (ADR 0033). The token itself is never stored. */
+export const externalSources = sqliteTable('external_sources', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  name: text().notNull(),
+  /** SHA-256 of the token, hex. */
+  tokenHash: text().notNull().unique(),
+  createdAt: text().notNull(),
+  revokedAt: text(),
+  lastPostAt: text(),
+  /** JSON SensorId[]: the quantities it owns. */
+  sensors: text().notNull().default('[]'),
+  /** What it says it is, and how often it reads (s). */
+  model: text(),
+  intervalS: real(),
+  /** JSON { [SensorId]: ISO time }: when it says each probe was last calibrated. */
+  calibrated: text().notNull().default('{}'),
+})
