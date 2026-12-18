@@ -3,7 +3,7 @@ import { InlineError, Skeleton } from '@/src/components/ds/core'
 import { fmtDay, fmtTime } from '@/src/components/charts/format'
 import { TimeChart } from '@/src/components/charts/TimeChart'
 import type { SensorId } from '@/src/hardware/contract'
-import { SENSOR_META, withUnit } from '@/src/lib/sensorMeta'
+import { SENSOR_META } from '@/src/lib/sensorMeta'
 import { fmtStamp } from '@/src/lib/timeAgo'
 import type { AppRouter } from '@/src/server/routers/app'
 import { trpc } from '@/src/utils/trpc'
@@ -97,7 +97,6 @@ export function WaterQualityHistory({ ids, hours }: { ids: SensorId[], hours: nu
         const q = histories[i]
         const title = SENSOR_META[id].label
         const unit = UNIT[id] ?? ''
-        const shown = (v: number) => (unit === 'pH' ? String(round(v)) : withUnit(round(v), unit))
         return (
           <div key={id} className="flex flex-col gap-1.5" data-testid={`quality-${id}`}>
             <span className="text-[13px] text-fg-2">{unit && unit !== title ? `${title} · ${unit}` : title}</span>
@@ -109,7 +108,8 @@ export function WaterQualityHistory({ ids, hours }: { ids: SensorId[], hours: nu
                 height={120}
                 spans={bands}
                 formatX={hours <= 24 ? fmtTime : fmtDay}
-                formatY={shown}
+                // The unit is in the heading: on the axis it would run off a phone's edge.
+                formatY={v => String(round(v))}
                 empty={`No ${title} recorded in this window.`}
                 label={`${title}${lit ? ', with the light\'s hours shaded' : ''}${pumped ? `${lit ? ' and' : ', with'} pump runs marked` : ''}`}
               />
