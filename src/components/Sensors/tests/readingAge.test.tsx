@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { lastUpdate, ReadingAge, readingAge, ReadingFlag, readingFlag, ReadingsUpdated, STALE_AFTER_MS } from '../ReadingAge'
+import { lastUpdate, ReadingAge, readingAge, ReadingFlag, readingFlag, ReadingsUpdated, STALE_AFTER_MS, useStaleAfter } from '../ReadingAge'
 
-const { clock } = vi.hoisted(() => ({ clock: { data: undefined as { ts: string } | undefined, dataUpdatedAt: 0 } }))
+const { clock, sources } = vi.hoisted(() => ({
+  clock: { data: undefined as { ts: string } | undefined, dataUpdatedAt: 0 },
+  sources: { data: undefined as Array<{ revokedAt: string | null, sensors: string[], freshS: number }> | undefined },
+}))
 
-vi.mock('@/src/utils/trpc', () => ({ trpc: { system: { healthcheck: { useQuery: () => clock } } } }))
+vi.mock('@/src/utils/trpc', () => ({ trpc: { system: { healthcheck: { useQuery: () => clock } }, externalSources: { list: { useQuery: () => sources } } } }))
 
 const NOW = Date.parse('2026-11-06T12:00:00Z')
 const taken = (msAgo: number, quality: 'good' | 'stale' | 'suspect' = 'good') => ({ ts: new Date(NOW - msAgo).toISOString(), quality })
@@ -32,6 +35,35 @@ describe('readingAge', () => {
 
   it('reads old and suspect as stale', () => {
     expect(readingAge([taken(60_000, 'suspect')], NOW).text).toBe('stale · updated 1m ago')
+  })
+
+  it('gives a reading from a slower source its own limit', () => {
+    expect(readingAge([taken(120_000)], NOW, 180_000)).toEqual({ text: 'updated 2m ago', warn: false })
+    expect(readingAge([taken(181_000)], NOW, 180_000)).toEqual({ text: 'stale · updated 3m ago', warn: true })
+  })
+})
+
+describe('useStaleAfter', () => {
+  afterEach(() => {
+    sources.data = undefined
+  })
+
+  it('is hald\'s limit for the unit\'s own sensors, and before the sources are known', () => {
+    expect(renderHook(() => useStaleAfter()).result.current('ph')).toBe(STALE_AFTER_MS)
+    sources.data = [{ revokedAt: null, sensors: ['ph'], freshS: 180 }]
+    expect(renderHook(() => useStaleAfter()).result.current('air_temp')).toBe(STALE_AFTER_MS)
+  })
+
+  it('is as long as the source\'s readings stay current for what a live source provides', () => {
+    sources.data = [{ revokedAt: null, sensors: ['ph', 'ec'], freshS: 180 }, { revokedAt: '2026-11-01T00:00:00Z', sensors: ['water_temp'], freshS: 900 }]
+    const { result } = renderHook(() => useStaleAfter())
+    expect(result.current('ec')).toBe(180_000)
+    expect(result.current('water_temp')).toBe(STALE_AFTER_MS)
+  })
+
+  it('never goes under hald\'s limit for a source that reads fast', () => {
+    sources.data = [{ revokedAt: null, sensors: ['ph'], freshS: 6 }]
+    expect(renderHook(() => useStaleAfter()).result.current('ph')).toBe(STALE_AFTER_MS)
   })
 })
 
@@ -109,6 +141,20 @@ describe('ReadingAge', () => {
     expect(flag.textContent).toBe('stale')
     expect(flag.className).toContain('text-warn')
     expect(flag.className).toContain('text-right')
+  })
+
+  it('holds the flag and the amber back for a reading given a longer limit', () => {
+    render(
+      <>
+        <ReadingFlag readings={[taken(60_000)]} staleAfterMs={180_000} />
+        <ReadingAge readings={[taken(60_000)]} staleAfterMs={180_000} />
+      </>,
+    )
+    expect(screen.queryByTestId('reading-flag')).toBeNull()
+    expect(shown().className).toContain('text-fg-3')
+    act(() => void vi.advanceTimersByTime(121_000))
+    expect(screen.getByTestId('reading-flag').textContent).toBe('stale')
+    expect(shown().className).toContain('text-warn')
   })
 
   it('ticks one updated line for a group, turning amber when the newest goes quiet', () => {

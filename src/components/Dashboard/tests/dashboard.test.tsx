@@ -50,6 +50,17 @@ describe('readings on the cards Home', () => {
     expect(age('Tank').className).not.toContain('text-warn')
   })
 
+  it('counts a reading from an external source as fresh for as long as that source\'s readings stay current', () => {
+    data.set('system.info', { system: { caps: { sensors: ['ph', 'ec'] } } })
+    data.set('sensors.latest', { ph: { ...at(60_000), unit: 'pH' }, ec: { ...at(60_000), unit: 'mS/cm' } })
+    data.set('externalSources.list', [{ revokedAt: null, sensors: ['ph'], freshS: 180 }])
+    render(<CardsHome />)
+    expect(age('pH').textContent).toBe('updated 1m ago')
+    expect(age('pH').className).not.toContain('text-warn')
+    // The unit's own probe still reports every 10 s.
+    expect(age('EC').textContent).toBe('stale · updated 1m ago')
+  })
+
   it('marks a reading that stopped arriving, and one hald flagged as suspect', () => {
     data.set('sensors.latest', { water_distance: at(90_000), air_temp: at(1_000, 'suspect') })
     render(<CardsHome />)

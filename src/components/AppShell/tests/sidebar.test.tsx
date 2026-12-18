@@ -101,6 +101,18 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('reading-flag')).toBeNull()
   })
 
+  it('leaves a reading from an external source unflagged while it is current for that source', () => {
+    data.set('system.info', { system: { caps: { sensors: ['ph'] } } })
+    data.set('sensors.latest', { ph: { ts: new Date(Date.now() - 60_000).toISOString(), value: 6.1, unit: 'pH', quality: 'good' } })
+    render(<Sidebar status={online} />)
+    expect(within(screen.getByText('pH 6.1').closest('a') as HTMLElement).getByTestId('reading-flag').textContent).toBe('stale')
+    cleanup()
+    // It reads once a minute, so core holds each reading for three.
+    data.set('externalSources.list', [{ revokedAt: null, sensors: ['ph'], freshS: 180 }])
+    render(<Sidebar status={online} />)
+    expect(within(screen.getByText('pH 6.1').closest('a') as HTMLElement).queryByTestId('reading-flag')).toBeNull()
+  })
+
   it('marks only the row whose sensor stopped reporting, and dates the bottom line by the newest', () => {
     data.set('sensors.latest', {
       water_level_pct: { ts: new Date(Date.now() - 5 * 60_000).toISOString(), value: 71, unit: '%', quality: 'good' },
