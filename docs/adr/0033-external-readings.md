@@ -139,6 +139,19 @@ Decided while building steps 1 to 3 (2026-12-18):
   temperature, humidity and the tank only. The recorder, Autopilot, the care
   advice and the UI read the `HalClient` and need no change.
 
+Decided while building steps 4 and 5 (2026-12-18):
+
+- **A posted quantity is a tile like any other**, marked "from" its source,
+  for as long as it is current. It isn't in the unit's device list, so nothing
+  offers to calibrate it.
+- **Stale means stale for that source.** Home and the sidebar flag a reading
+  older than three of `hald`'s 10 s ticks. A source's reading is flagged only
+  once it is older than the source's own freshness, by when core has dropped
+  it anyway.
+- **Closing the token before copying it asks first.** Over plain HTTP the
+  browser offers no clipboard, so the token can also be selected and copied
+  by hand.
+
 ## Implementation order
 
 1. Settings: external sources, token create and revoke, hashed at rest.

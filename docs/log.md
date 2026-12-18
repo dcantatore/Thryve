@@ -1,5 +1,9 @@
 # Docs update log
 
+## 2026-12-18
+
+- **Update**: [Adding a probe](SENSORS.md#external-sources) covers external sources ([ADR 0033](adr/0033-external-readings.md)): when to use one, registering it under **Sensors → External sources**, the `POST /api/readings` request and response, units and limits, freshness and who owns a quantity, calibration staying on the device, and that Home Assistant and Apple Home don't show these readings yet.
+
 ## 2026-12-17
 
 - **Creation**: [ADR 0033](adr/0033-external-readings.md), readings from external sources (proposed): any device posts pH, EC and water temperature to `POST /api/readings` with its own token; core merges them into the unit's sensors, the unit's own probe wins, and readings leave the snapshot once stale; calibration stays on the device.
