@@ -1,6 +1,7 @@
 import { generateOpenApiDocument } from 'trpc-to-openapi'
 import { z } from 'zod'
 import { ReadingsBody, ReadingsOutcome } from '../hardware/readings'
+import { EventsQuery, EventsReply, MAX_EVENTS, MAX_SPAN_DAYS } from '../telemetry/events'
 import { appRouter } from './routers/app'
 
 export function openApiDocument(baseUrl: string) {
@@ -11,8 +12,8 @@ export function openApiDocument(baseUrl: string) {
     baseUrl,
     docsUrl: 'https://seedypod.github.io/developers/api',
   })
-  // The one route listed here that isn't a tRPC procedure: it has its own token and per-reading answers.
-  doc.paths = { ...doc.paths, '/readings': readingsPath() }
+  // The routes listed here that aren't tRPC procedures: a device's, with its own token.
+  doc.paths = { ...doc.paths, '/readings': readingsPath(), '/events': eventsPath() }
   doc.components = { ...doc.components, securitySchemes: { ...doc.components?.securitySchemes, SourceToken: { type: 'http', scheme: 'bearer', description: 'An external source\'s token, from `POST /external-sources`' } } }
   return doc
 }
@@ -46,6 +47,32 @@ function readingsPath(): PathItem {
         401: refusal('The token is missing, unknown or revoked'),
         413: refusal('Over 1,000 readings or 1 MB'),
         503: refusal('Send the batch again; what was taken of it is stored once. The unit\'s clock hasn\'t been set by a time server and it has just started or some readings are ahead of it, or its card refused the history'),
+      },
+    },
+  }
+}
+
+/** `GET /api/events` (ADR 0034), served ahead of the API-key guard like `POST /api/readings`. */
+function eventsPath(): PathItem {
+  const query = schema(EventsQuery) as { properties: Record<string, Schema> }
+  const param = (name: string, required: boolean, description: string) => ({ name, in: 'query' as const, required, description, schema: query.properties[name] as Schema })
+  return {
+    get: {
+      operationId: 'events-get',
+      summary: 'When the grow light was on and when the pump ran, as intervals to shade behind a chart',
+      description: `Every event that overlaps [from, to), by start and then kind. \`start\` and \`end\` are the event's own bounds, not clipped to the window; \`end\` is null while it is still going. Kinds: \`light\` (with \`level\`, its brightness from 0 to 1; a brightness change ends one event and starts the next) and \`pump\`; \`dose\` and \`top-up\` are reserved, and a client ignores kinds it doesn't know. Events are what the unit saw happen, never the schedule: an event ends where the unit stopped watching (a restart, the hardware daemon offline), and the light has none from before the unit began recording them. Pump runs from before then are read from the pump's current, to the minute, for the last 90 days. A window is at most ${MAX_SPAN_DAYS} days. Past ${MAX_EVENTS.toLocaleString('en')} events the oldest are dropped and \`truncated\` is true.`,
+      tags: ['sensors'],
+      security: [{ SourceToken: [] }],
+      parameters: [
+        param('from', true, 'Start of the window: RFC 3339 with an offset or Z'),
+        param('to', true, 'End of the window, after `from`'),
+        param('kinds', false, 'Comma-separated kinds, such as `light,pump`; every kind when left out or empty. An unknown kind is not an error: it returns nothing and is left out of `kinds` in the reply'),
+      ],
+      responses: {
+        200: { description: 'The window, the kinds answered for, and their events', content: { 'application/json': { schema: schema(EventsReply) } } },
+        400: refusal('`from` or `to` is missing or not a time with an offset, `from` isn\'t before `to`, or the window is too long'),
+        401: refusal('The token is missing, unknown or revoked'),
+        503: refusal('Ask again later: the unit has just started and its clock isn\'t set yet'),
       },
     },
   }
