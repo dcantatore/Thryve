@@ -1029,8 +1029,11 @@ describe('SqliteStore on disk', () => {
       expect(() => store.telemetry.flush()).not.toThrow()
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('holding 1 rows'))
       expect(store.telemetry.range('air_temp', from, to)).toHaveLength(1)
+      // It says so to whoever must know the rows are on the card (ADR 0033's backlog).
+      expect(store.telemetry.flush()).toBe(false)
       card.exec('DROP TRIGGER card_failed')
-      store.telemetry.flush()
+      expect(store.telemetry.flush()).toBe(true)
+      expect(store.telemetry.flush()).toBe(true)
       expect(stored(card)).toBe(1)
       expect(store.telemetry.range('air_temp', from, to)).toHaveLength(1)
       store.close()

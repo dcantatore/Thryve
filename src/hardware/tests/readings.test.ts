@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -162,7 +163,7 @@ describe('POST /api/readings', () => {
     expect(u.history('ph')).toEqual([])
     expect(u.store.externalSources.get(id)).toMatchObject({ sensors: [], lastPostAt: null })
     // A source that isn't there is answered the same way.
-    expect(ingestReadings(u.core.ctx, 99, { readings: [ph(0)] })).toBeNull()
+    expect(ingestReadings(u.core.ctx, 99, { readings: [ph(0)] })).toBe('revoked')
   })
 
   it('keeps what two posts from one source came to own while both bodies were on the way', async () => {
@@ -536,6 +537,42 @@ describe('POST /api/readings', () => {
     // One notice per sensor that left.
     expect(u.posted('sensors')).toBe(2)
     expect(u.history('ph')).toEqual([[at(0), 6.12]])
+  })
+
+  it('asks for a backlog again when the card refused it, and stores it once when the card is back', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'readings-'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const url = join(root, 'core.db')
+      const u = unit({ store: new SqliteStore({ url }) })
+      const card = new Database(url)
+      const rows = () => (card.prepare('SELECT ts, value FROM telemetry WHERE sensor = \'ph\' ORDER BY ts').all() as Array<{ ts: string, value: number }>).map(r => [r.ts, r.value])
+      const { token } = await u.source()
+      card.exec(`CREATE TRIGGER card_failed BEFORE INSERT ON telemetry BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+      const backlog = { readings: [ph(-2 * 3_600_000, 5.8), ph(-3_600_000, 6.0), ph(0, 6.2)] }
+      // The device moves past whatever a 2xx answers for, so history that isn't on the card is not acknowledged.
+      const r = await u.post(token, backlog)
+      expect(r.status).toBe(503)
+      expect(await r.json()).toEqual({ error: 'the unit couldn\'t store these readings; send them again' })
+      expect(rows()).toEqual([])
+      // The newest reading is the sensor's all the same, and the device's retry changes nothing.
+      expect((await u.c.sensors.latest()).ph?.value).toBe(6.2)
+      expect((await u.post(token, backlog)).status).toBe(503)
+      expect(u.live()).toEqual([['ph', 6.2]])
+      // A live reading is held like the unit's own, for the recorder's next flush (ADR 0021).
+      vi.setSystemTime(T0 + MIN)
+      expect(await u.send(token, [ph(MIN, 6.3)])).toEqual({ current: 1, history: 0, refused: [] })
+
+      card.exec('DROP TRIGGER card_failed')
+      expect(await u.send(token, backlog.readings)).toEqual({ current: 0, history: 3, refused: [] })
+      expect(rows()).toEqual([[at(-2 * 3_600_000), 5.8], [at(-3_600_000), 6.0], [at(0), 6.2], [at(MIN), 6.3]])
+      card.close()
+      await u.core.stop()
+    }
+    finally {
+      warn.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('keeps sources and what they own across a restart; their readings come back with the next post', async () => {

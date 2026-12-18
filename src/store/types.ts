@@ -496,8 +496,8 @@ export interface Store {
      * a batch an external source sends twice (ADR 0033) is stored once. Held like `add`.
      */
     addOnce(points: TelemetryPoint[]): number
-    /** Writes held rows in one transaction. A failed write keeps them for the next try. */
-    flush(): void
+    /** Writes held rows in one transaction. A failed write keeps them for the next try, and answers false: they are in memory only. */
+    flush(): boolean
     /** Keeps each sensor's first row of each `bucketMin` in [fromTs, toTs), in one transaction, and says how many went. */
     thin(sensors: readonly SensorId[], fromTs: string, toTs: string, bucketMin: number): number
     /** The first stored row's time, which is where thinning starts. */

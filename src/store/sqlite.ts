@@ -297,15 +297,17 @@ export class SqliteStore implements Store {
       this.telemetry.add(fresh)
       return fresh.length
     },
-    flush: (): void => {
-      if (this.heldTelemetry.length === 0) return
+    flush: (): boolean => {
+      if (this.heldTelemetry.length === 0) return true
       try {
         this.db.insert(t.telemetry).values(this.heldTelemetry).run()
         this.heldTelemetry = []
         this.capFlushFailed = false
+        return true
       }
       catch (e) {
         console.warn(`telemetry flush failed, holding ${this.heldTelemetry.length} rows: ${(e as Error).message}`)
+        return false
       }
     },
     thin: (sensors: readonly SensorId[], fromTs: string, toTs: string, bucketMin: number): number => {

@@ -256,9 +256,8 @@ export class MemoryStore implements Store {
       this.points.push(...fresh)
       return fresh.length
     },
-    flush: (): void => {
-      // nothing is held
-    },
+    // Nothing is held.
+    flush: (): boolean => true,
     thin: (sensors: readonly SensorId[], fromTs: string, toTs: string, bucketMin: number): number => {
       const seen = new Set<string>()
       const before = this.points.length

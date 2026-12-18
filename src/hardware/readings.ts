@@ -117,8 +117,10 @@ export interface IngestDeps {
 }
 
 /**
- * Takes a batch from the source with this id, or null when it has been revoked
- * (its token was good when the request began, and its body arrived after). One
+ * Takes a batch from the source with this id. `revoked` when the source was
+ * revoked meanwhile (its token was good when the request began, and its body
+ * arrived after); `unstored` when the batch held history the card refused,
+ * which the device must not count as delivered. One
  * source per quantity (ADR 0018): the unit's own probe wins, and between
  * sources the first to post a quantity owns it until that source is revoked.
  *
@@ -126,9 +128,9 @@ export interface IngestDeps {
  * two posts from one source, bodies in flight together, each add to what the
  * other came to own.
  */
-export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch): ReadingsOutcome | null {
+export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch): ReadingsOutcome | 'revoked' | 'unstored' {
   const source = d.store.externalSources.get(sourceId)
-  if (!source || source.revokedAt) return null
+  if (!source || source.revokedAt) return 'revoked'
   const now = d.now?.() ?? new Date()
   const others = d.store.externalSources.list().filter(s => s.id !== source.id && !s.revokedAt)
   const onUnit = new Map<ExternalSensor, boolean>()
@@ -172,8 +174,10 @@ export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsB
   // After the offer: the recorder samples a current reading at its own pace, and this stores whatever it skipped.
   const points: TelemetryPoint[] = taken.map(t => ({ ts: t.reading.ts, sensor: t.sensor, value: t.reading.value }))
   d.store.telemetry.addOnce(points)
-  // A backlog is hours of readings the device now counts as delivered: it goes to the card at once.
-  if (taken.some(t => now.getTime() - Date.parse(t.reading.ts) >= freshMs)) d.store.telemetry.flush()
+  // A backlog is hours of readings the device counts as delivered once it is answered: it goes to the card first.
+  const stored = !taken.some(t => now.getTime() - Date.parse(t.reading.ts) >= freshMs) || d.store.telemetry.flush()
   if (changed) d.events.emit({ kind: 'mutation', path: 'externalSources' })
+  // Held in memory still, so the same batch sent again adds nothing twice.
+  if (!stored) return 'unstored'
   return { current, history: taken.length - current, refused }
 }

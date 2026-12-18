@@ -129,7 +129,10 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
     if (parsed.data.readings.length > MAX_READINGS) return c.json({ error: `batch over ${MAX_READINGS} readings; post fewer per request` }, 413)
     // By its id: the source is read again now the body is in, and it may have been revoked or posted meanwhile.
     const out = ingestReadings(ctx, source.id, parsed.data)
-    return out ? c.json(out) : c.json({ error: 'unauthorized' }, 401)
+    if (out === 'revoked') return c.json({ error: 'unauthorized' }, 401)
+    // A device moves on after a 2xx and never sends these again; after a 5xx it does.
+    if (out === 'unstored') return c.json({ error: 'the unit couldn\'t store these readings; send them again' }, 503)
+    return c.json(out)
   })
 
   app.use('/api/*', cors({ origin: origin => origin ?? '*' }))
