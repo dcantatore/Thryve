@@ -127,7 +127,9 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
     const parsed = ReadingsBatch.safeParse(json)
     if (!parsed.success) return c.json({ error: 'invalid batch', issues: parsed.error.issues }, 400)
     if (parsed.data.readings.length > MAX_READINGS) return c.json({ error: `batch over ${MAX_READINGS} readings; post fewer per request` }, 413)
-    return c.json(ingestReadings(ctx, source, parsed.data))
+    // By its id: the source is read again now the body is in, and it may have been revoked or posted meanwhile.
+    const out = ingestReadings(ctx, source.id, parsed.data)
+    return out ? c.json(out) : c.json({ error: 'unauthorized' }, 401)
   })
 
   app.use('/api/*', cors({ origin: origin => origin ?? '*' }))

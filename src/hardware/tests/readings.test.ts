@@ -14,7 +14,7 @@ import { MemoryStore } from '../../store/memory'
 import { SqliteStore } from '../../store/sqlite'
 import type { Store } from '../../store/types'
 import { ExternalHal } from '../external'
-import { canonical, FUTURE_SLACK_MS, HISTORY_MS, MAX_BODY_BYTES, MAX_READINGS } from '../readings'
+import { canonical, FUTURE_SLACK_MS, HISTORY_MS, ingestReadings, MAX_BODY_BYTES, MAX_READINGS } from '../readings'
 import { SimHal } from '../sim'
 import type { HalClient } from '../types'
 
@@ -55,6 +55,25 @@ function unit(o: { store?: Store, bare?: boolean, clockTrusted?: () => boolean }
   const posted = (path: string) => seen.filter(e => e.kind === 'mutation' && e.path === path).length
   const live = () => seen.filter(e => e.kind === 'hal' && e.event.type === 'sensor').map(e => (e as { event: { id: string, reading: { value: number } } }).event).map(e => [e.id, e.reading.value])
   return { store, sim, hal, core, app, c, seen, post, send, source, history, posted, live }
+}
+
+/** A post that is authenticated at once and whose body arrives when `send` is called. */
+function slowPost(app: { request: (r: Request) => Response | Promise<Response> }, token: string, body: unknown) {
+  let send = () => {}
+  let begun = () => {}
+  const reading = new Promise<void>(resolve => (begun = resolve))
+  const stream = new ReadableStream<Uint8Array>({
+    start: (c) => {
+      send = () => {
+        c.enqueue(new TextEncoder().encode(JSON.stringify(body)))
+        c.close()
+      }
+    },
+    // Asked for only once the handler reads the body: the token has been checked by then.
+    pull: () => begun(),
+  }, { highWaterMark: 0 })
+  const answer = Promise.resolve(app.request(new Request('http://unit.local/api/readings', { method: 'POST', headers: { 'content-type': 'application/json', 'authorization': `Bearer ${token}` }, body: stream, duplex: 'half' } as RequestInit)))
+  return { reading, send, answer }
 }
 
 const ph = (ms: number, value = 6.12) => ({ sensor: 'ph', value, unit: 'pH', ts: at(ms) })
@@ -127,6 +146,42 @@ describe('POST /api/readings', () => {
     expect((await u.post(null, body, { authorization: `bearer ${token}` })).status).toBe(200)
     await u.c.externalSources.revoke({ id })
     expect((await u.post(token, body)).status).toBe(401)
+  })
+
+  it('refuses a post whose source was revoked while its body was on the way', async () => {
+    const u = unit()
+    const { id, token } = await u.source()
+    const late = slowPost(u.app, token, { readings: [ph(0)] })
+    await late.reading
+    await u.c.externalSources.revoke({ id })
+    late.send()
+    const r = await late.answer
+    expect(r.status).toBe(401)
+    expect(await r.json()).toEqual({ error: 'unauthorized' })
+    expect((await u.c.sensors.latest()).ph).toBeUndefined()
+    expect(u.history('ph')).toEqual([])
+    expect(u.store.externalSources.get(id)).toMatchObject({ sensors: [], lastPostAt: null })
+    // A source that isn't there is answered the same way.
+    expect(ingestReadings(u.core.ctx, 99, { readings: [ph(0)] })).toBeNull()
+  })
+
+  it('keeps what two posts from one source came to own while both bodies were on the way', async () => {
+    const u = unit()
+    const { id, token } = await u.source()
+    const a = slowPost(u.app, token, { source: { model: 'box 1', interval_s: 30 }, readings: [ph(0)], calibrated: { ph: at(-MIN) } })
+    const b = slowPost(u.app, token, { readings: [ec(0)], calibrated: { ec: at(-2 * MIN) } })
+    await Promise.all([a.reading, b.reading])
+    a.send()
+    expect(await (await a.answer).json()).toEqual({ current: 1, history: 0, refused: [] })
+    b.send()
+    expect(await (await b.answer).json()).toEqual({ current: 1, history: 0, refused: [] })
+    // The second post saw the source before the first changed it, and still adds to it.
+    expect(u.store.externalSources.get(id)).toMatchObject({ sensors: ['ph', 'ec'], model: 'box 1', intervalS: 30, calibrated: { ph: at(-MIN), ec: at(-2 * MIN) } })
+    const { token: other } = await u.source('Other')
+    expect((await u.send(other, [ph(1000), ec(1000)])).refused).toEqual([
+      { index: 0, reason: 'ph comes from "pH box": one source per quantity' },
+      { index: 1, reason: 'ec comes from "pH box": one source per quantity' },
+    ])
   })
 
   it('uses the source\'s token even when an API key guards the rest of the API', async () => {

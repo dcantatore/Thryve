@@ -7,7 +7,7 @@
  */
 import { z } from 'zod'
 import type { EventBus } from '../lib/eventBus'
-import type { ExternalSource, Store, TelemetryPoint } from '../store/types'
+import type { Store, TelemetryPoint } from '../store/types'
 import { FULL_RESOLUTION_DAYS } from '../telemetry/retention'
 import { Reading } from './contract'
 import { freshForMs } from './external'
@@ -117,11 +117,18 @@ export interface IngestDeps {
 }
 
 /**
- * Takes a batch from `source`. One source per quantity (ADR 0018): the unit's
- * own probe wins, and between sources the first to post a quantity owns it
- * until that source is revoked.
+ * Takes a batch from the source with this id, or null when it has been revoked
+ * (its token was good when the request began, and its body arrived after). One
+ * source per quantity (ADR 0018): the unit's own probe wins, and between
+ * sources the first to post a quantity owns it until that source is revoked.
+ *
+ * The source is read here and written back with nothing awaited in between:
+ * two posts from one source, bodies in flight together, each add to what the
+ * other came to own.
  */
-export function ingestReadings(d: IngestDeps, source: ExternalSource, batch: ReadingsBatch): ReadingsOutcome {
+export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch): ReadingsOutcome | null {
+  const source = d.store.externalSources.get(sourceId)
+  if (!source || source.revokedAt) return null
   const now = d.now?.() ?? new Date()
   const others = d.store.externalSources.list().filter(s => s.id !== source.id && !s.revokedAt)
   const onUnit = new Map<ExternalSensor, boolean>()
