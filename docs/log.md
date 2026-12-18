@@ -1,5 +1,10 @@
 # Docs update log
 
+## 2026-12-17
+
+- **Creation**: [ADR 0033](adr/0033-external-readings.md), readings from external sources (proposed): any device posts pH, EC and water temperature to `POST /api/readings` with its own token; core merges them into the unit's sensors, the unit's own probe wins, and readings leave the snapshot once stale; calibration stays on the device.
+- **Update**: [ADR 0025](adr/0025-accessory-sensor-nodes.md) is superseded by ADR 0033; the probe box is now [seedypod/sensors](https://github.com/seedypod/sensors).
+
 ## 2026-11-22
 
 - **Update**: [ADR 0032](adr/0032-outbound-notifications.md) and [Notifications](NOTIFICATIONS.md): each notification leads with one emoji for what happened; JSON webhooks get it in a new `emoji` field and keep `title` plain.
