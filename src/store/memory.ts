@@ -271,7 +271,7 @@ export class MemoryStore implements Store {
       })
       return before - this.points.length
     },
-    oldestTs: (): string | null => this.points[0]?.ts ?? null,
+    oldestTs: (): string | null => this.points.reduce<string | null>((first, p) => (first === null || p.ts < first ? p.ts : first), null),
   }
 
   externalSources = {

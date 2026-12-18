@@ -242,6 +242,10 @@ for (const [name, make] of impls) {
       store.telemetry.add([{ ts: '2026-01-02T00:00:00.000Z', sensor: 'air_temp', value: 1 }, { ts: '2026-01-03T00:00:00.000Z', sensor: 'air_temp', value: 2 }])
       store.telemetry.flush()
       expect(store.telemetry.oldestTs()).toBe('2026-01-02T00:00:00.000Z')
+      // A source's backlog (ADR 0033) is stored after rows newer than it, and under another sensor.
+      store.telemetry.addOnce([{ ts: '2025-12-20T00:00:00.000Z', sensor: 'ph', value: 6 }, { ts: '2025-12-01T00:00:00.000Z', sensor: 'ph', value: 6 }, { ts: '2025-12-25T00:00:00.000Z', sensor: 'ec', value: 1 }])
+      store.telemetry.flush()
+      expect(store.telemetry.oldestTs()).toBe('2025-12-01T00:00:00.000Z')
     })
 
     it('telemetry range filters by sensor/time and downsamples', () => {
@@ -997,6 +1001,25 @@ describe('SqliteStore on disk', () => {
       expect(stored(copy)).toBe(2)
       copy.close()
       store.close()
+    }))
+
+    it('keeps a source\'s held last post when the write that would replace it fails, and still closes', onDisk(({ store, card, url }) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const at = (ms: number) => new Date(Date.parse('2026-12-17T10:00:00.000Z') + ms).toISOString()
+      const s = store.externalSources.add({ name: 'pH box', tokenHash: 'aa' }, at(0))
+      store.externalSources.posted(s.id, at(0))
+      store.externalSources.posted(s.id, at(LAST_POST_WRITE_MS - 60_000))
+      card.exec(`CREATE TRIGGER card_failed BEFORE UPDATE ON external_sources BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+      expect(() => store.externalSources.posted(s.id, at(LAST_POST_WRITE_MS))).toThrow('disk I/O error')
+      expect(store.externalSources.get(s.id)?.lastPostAt).toBe(at(LAST_POST_WRITE_MS - 60_000))
+      // The last write fails too: the connection is closed all the same, so the file can be opened and removed.
+      expect(() => store.close()).not.toThrow()
+      expect(warn).toHaveBeenCalledWith('last posts of 1 external sources not written: disk I/O error')
+      expect(() => store.settings.get()).toThrow('not open')
+      card.exec('DROP TRIGGER card_failed')
+      const after = new SqliteStore({ url })
+      expect(after.externalSources.get(s.id)?.lastPostAt).toBe(at(0))
+      after.close()
     }))
 
     it('keeps rows through a failed write and lands them on the next one', onDisk(({ store, card }) => {

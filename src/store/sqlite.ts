@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SensorId } from '../hardware/contract'
+import { SensorId } from '../hardware/contract'
 import type { AutomationRule } from '../autopilot/types'
 import * as t from '../db/schema'
 import { downsample, pointKey } from './memory'
@@ -320,7 +320,11 @@ export class SqliteStore implements Store {
         return removed + this.db.delete(t.telemetry).where(and(window, notInArray(t.telemetry.id, firsts))).run().changes
       }, 0))()
     },
-    oldestTs: (): string | null => this.db.select({ ts: t.telemetry.ts }).from(t.telemetry).orderBy(asc(t.telemetry.id)).limit(1).get()?.ts ?? null,
+    oldestTs: (): string | null => {
+      // By time, not by row: a source's backlog (ADR 0033) is older than rows stored before it. Per sensor, for the index.
+      const firsts = SensorId.options.map(sensor => this.db.select({ ts: sql<string | null>`min(${t.telemetry.ts})` }).from(t.telemetry).where(eq(t.telemetry.sensor, sensor)).get()?.ts).filter(ts => !!ts) as string[]
+      return firsts.length ? firsts.reduce((a, b) => (a < b ? a : b)) : null
+    },
   }
 
   externalSources = {
@@ -347,8 +351,8 @@ export class SqliteStore implements Store {
         this.heldPosts.set(id, ts)
         return
       }
-      this.heldPosts.delete(id)
       this.db.update(t.externalSources).set({ lastPostAt: ts }).where(eq(t.externalSources.id, id)).run()
+      this.heldPosts.delete(id)
     },
   }
 
@@ -619,7 +623,12 @@ export class SqliteStore implements Store {
 
   close(): void {
     this.telemetry.flush()
-    this.flushPosts()
+    try {
+      this.flushPosts()
+    }
+    catch (e) {
+      console.warn(`last posts of ${this.heldPosts.size} external sources not written: ${(e as Error).message}`)
+    }
     this.sqlite.close()
   }
 
