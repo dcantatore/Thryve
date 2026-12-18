@@ -63,4 +63,6 @@ export interface Context {
   now?: () => Date
   /** False while the clock can't be believed yet (no RTC, NTP hasn't answered); node hosts only. */
   clockTrusted?: () => boolean
+  /** False while no time server has set the clock since boot, however long ago that was; node hosts only. */
+  clockSynced?: () => boolean
 }

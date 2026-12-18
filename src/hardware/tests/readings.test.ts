@@ -27,12 +27,12 @@ const TO = at(86_400_000)
 
 interface Outcome { current: number, history: number, refused: Array<{ index: number, reason: string }> }
 
-function unit(o: { store?: Store, bare?: boolean, clockTrusted?: () => boolean } = {}) {
+function unit(o: { store?: Store, bare?: boolean, clockTrusted?: () => boolean, clockSynced?: () => boolean } = {}) {
   const store = o.store ?? new MemoryStore()
   const events = createEventBus()
   const sim = new SimHal({ tickMs: 0 })
   const hal: HalClient = o.bare ? sim : new ExternalHal(sim, { events })
-  const core = createCore({ hal, store, events, version: 'test', clockTrusted: o.clockTrusted })
+  const core = createCore({ hal, store, events, version: 'test', clockTrusted: o.clockTrusted, clockSynced: o.clockSynced })
   const { app } = createApp({ ctx: core.ctx })
   const c = createCallerFactory(appRouter)(core.ctx)
   const seen: CoreEvent[] = []
@@ -208,6 +208,40 @@ describe('POST /api/readings', () => {
     expect((await u.post('spsrc_nope', { readings: [ph(0)] })).status).toBe(401)
     trustedClock = true
     expect((await u.post(token, { readings: [ph(0)] })).status).toBe(200)
+  })
+
+  it('asks again for readings ahead of a clock no time server has set, and refuses them for good only once one has', async () => {
+    // Three minutes after a power cut the scheduler trusts the clock so an offline unit still waters; it may be hours behind.
+    let synced = false
+    const u = unit({ clockTrusted: () => true, clockSynced: () => synced })
+    const { id, token } = await u.source()
+    const batch = { readings: [ph(-3_600_000, 5.9), ph(0, 6.0), ph(FUTURE_SLACK_MS + 1, 6.1), ph(2 * 3_600_000, 6.2), { sensor: 'orp', value: 1, unit: 'mV', ts: at(0) }] }
+    const r = await u.post(token, batch)
+    // A 2xx would have the device drop the two readings its own, correct clock stamped.
+    expect(r.status).toBe(503)
+    expect(await r.json()).toEqual({ error: 'the unit\'s clock hasn\'t been set by a time server and some of these readings are ahead of it; send them again' })
+    // What isn't ahead is kept, as history: with the clocks apart, none of it can be called current.
+    expect(u.history('ph')).toEqual([[at(-3_600_000), 5.9], [at(0), 6.0]])
+    expect((await u.c.sensors.latest()).ph).toBeUndefined()
+    expect(u.live()).toEqual([])
+    expect(u.store.externalSources.get(id)).toMatchObject({ sensors: ['ph'], lastPostAt: at(0) })
+    // The time server answers: the clock moves, and the same batch is taken whole and stored once.
+    synced = true
+    vi.setSystemTime(T0 + 2 * 3_600_000)
+    const again = await u.post(token, batch)
+    expect(again.status).toBe(200)
+    expect(await again.json()).toEqual({ current: 1, history: 3, refused: [{ index: 4, reason: 'sensor "orp" isn\'t taken: send ph, ec, water_temp' }] })
+    expect(u.history('ph')).toEqual([[at(-3_600_000), 5.9], [at(0), 6.0], [at(FUTURE_SLACK_MS + 1), 6.1], [at(2 * 3_600_000), 6.2]])
+    expect((await u.c.sensors.latest()).ph?.value).toBe(6.2)
+    // With the clock set, a reading ahead of it is the device's mistake.
+    expect(await u.send(token, [ph(3 * 3_600_000)])).toEqual({ current: 0, history: 0, refused: [{ index: 0, reason: 'ts is more than 5 minutes ahead of the unit\'s clock' }] })
+  })
+
+  it('takes readings on a unit that never reaches a time server, as long as none is ahead of its clock', async () => {
+    const u = unit({ clockTrusted: () => true, clockSynced: () => false })
+    const { token } = await u.source()
+    expect(await u.send(token, [ph(-3_600_000, 5.9), ph(FUTURE_SLACK_MS, 6.0)])).toEqual({ current: 1, history: 1, refused: [] })
+    expect((await u.c.sensors.latest()).ph?.value).toBe(6)
   })
 
   it('answers 400 only for a body that is wrong as a whole', async () => {

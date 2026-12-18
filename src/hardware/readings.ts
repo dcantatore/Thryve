@@ -114,13 +114,17 @@ export interface IngestDeps {
   hal: HalClient
   events: EventBus
   now?: () => Date
+  /** False while no time server has set the unit's clock since boot. */
+  clockSynced?: () => boolean
 }
 
 /**
  * Takes a batch from the source with this id. `revoked` when the source was
  * revoked meanwhile (its token was good when the request began, and its body
  * arrived after); `unstored` when the batch held history the card refused,
- * which the device must not count as delivered. One
+ * which the device must not count as delivered; `ahead` when readings were
+ * ahead of a clock no time server has set, which are not taken and not refused
+ * (the rest of the batch is stored, as history). One
  * source per quantity (ADR 0018): the unit's own probe wins, and between
  * sources the first to post a quantity owns it until that source is revoked.
  *
@@ -128,7 +132,7 @@ export interface IngestDeps {
  * two posts from one source, bodies in flight together, each add to what the
  * other came to own.
  */
-export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch): ReadingsOutcome | 'revoked' | 'unstored' {
+export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch): ReadingsOutcome | 'revoked' | 'unstored' | 'ahead' {
   const source = d.store.externalSources.get(sourceId)
   if (!source || source.revokedAt) return 'revoked'
   const now = d.now?.() ?? new Date()
@@ -137,8 +141,14 @@ export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsB
   const sensors = [...source.sensors]
   const taken: Array<{ sensor: ExternalSensor, reading: Reading }> = []
   const refused: ReadingsOutcome['refused'] = []
+  // A clock no time server has set can't say whose time is wrong: what is ahead of it is asked for again, not refused.
+  const unsynced = d.clockSynced?.() === false
+  let ahead = 0
   const whyNot = (sensor: ExternalSensor, at: number): string | null => {
-    if (at - now.getTime() > FUTURE_SLACK_MS) return 'ts is more than 5 minutes ahead of the unit\'s clock'
+    if (at - now.getTime() > FUTURE_SLACK_MS) {
+      if (unsynced) ahead++
+      return 'ts is more than 5 minutes ahead of the unit\'s clock'
+    }
     if (now.getTime() - at > HISTORY_MS) return `older than the ${FULL_RESOLUTION_DAYS} days of history the unit takes`
     if (!onUnit.has(sensor)) onUnit.set(sensor, d.hal.hasOwn?.(sensor) ?? false)
     if (onUnit.get(sensor)) return `the unit has its own ${sensor} probe, which wins`
@@ -169,7 +179,8 @@ export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsB
   let current = 0
   for (const sensor of EXTERNAL_SENSORS) {
     const newest = taken.filter(t => t.sensor === sensor).reduce<Reading | null>((best, t) => !best || t.reading.ts > best.ts ? t.reading : best, null)
-    if (newest && d.hal.offerExternal?.(source.id, sensor, newest, freshMs)) current++
+    // With readings ahead of an unset clock the two clocks disagree, and none can be called current.
+    if (newest && !ahead && d.hal.offerExternal?.(source.id, sensor, newest, freshMs)) current++
   }
   // After the offer: the recorder samples a current reading at its own pace, and this stores whatever it skipped.
   const points: TelemetryPoint[] = taken.map(t => ({ ts: t.reading.ts, sensor: t.sensor, value: t.reading.value }))
@@ -179,5 +190,6 @@ export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsB
   if (changed) d.events.emit({ kind: 'mutation', path: 'externalSources' })
   // Held in memory still, so the same batch sent again adds nothing twice.
   if (!stored) return 'unstored'
+  if (ahead) return 'ahead'
   return { current, history: taken.length - current, refused }
 }

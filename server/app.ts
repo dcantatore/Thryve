@@ -111,7 +111,7 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
     const hash = given ? await hashToken(given) : ''
     const source = ctx.store.externalSources.list().find(s => timingSafeEqual(s.tokenHash, hash))
     if (!source || source.revokedAt) return c.json({ error: 'unauthorized' }, 401)
-    // A clock that isn't set would refuse every reading as years ahead, and the device would count them delivered.
+    // Just booted and not set: a clock that may be hours behind would take an old reading as the current one.
     if (ctx.clockTrusted && !ctx.clockTrusted()) return c.json({ error: 'the unit\'s clock isn\'t set yet; send these again' }, 503)
     const over = () => c.json({ error: 'batch over 1 MB; post fewer readings per request' }, 413)
     if (Number(c.req.header('content-length') ?? 0) > MAX_BODY_BYTES) return over()
@@ -132,6 +132,7 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
     if (out === 'revoked') return c.json({ error: 'unauthorized' }, 401)
     // A device moves on after a 2xx and never sends these again; after a 5xx it does.
     if (out === 'unstored') return c.json({ error: 'the unit couldn\'t store these readings; send them again' }, 503)
+    if (out === 'ahead') return c.json({ error: 'the unit\'s clock hasn\'t been set by a time server and some of these readings are ahead of it; send them again' }, 503)
     return c.json(out)
   })
 
