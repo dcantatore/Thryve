@@ -45,6 +45,21 @@ export function ExternalSources({ sources, current, error }: { sources: Source[]
   const [adding, setAdding] = useState(false)
   const [renaming, setRenaming] = useState<Source | null>(null)
   const [revoking, setRevoking] = useState<Source | null>(null)
+  const utils = trpc.useUtils()
+  const [made, setMade] = useState<{ name: string, token: string } | null>(null)
+  // Here, not in the dialog that asks for the name: that one can be closed while the unit answers, and the token it answers with is shown once.
+  const create = trpc.externalSources.create.useMutation({
+    onSuccess: (r) => {
+      void utils.externalSources.invalidate()
+      setAdding(false)
+      setMade({ name: r.source.name, token: r.token })
+    },
+  })
+  const add = () => {
+    // What the last try left, unless it is still on its way.
+    if (!create.isPending) create.reset()
+    setAdding(true)
+  }
   const live = (sources ?? []).filter(s => !s.revokedAt)
   const revoked = (sources ?? []).filter(s => s.revokedAt)
   const row = (s: Source) => <SourceRow key={s.id} source={s} current={current} onRename={() => setRenaming(s)} onRevoke={() => setRevoking(s)} />
@@ -52,7 +67,7 @@ export function ExternalSources({ sources, current, error }: { sources: Source[]
     <section id="external-sources" className="flex scroll-mt-7 flex-col gap-2.5" aria-label="External sources">
       <div className="flex items-center gap-3">
         <h2 className="flex-1 font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-fg-3">External sources</h2>
-        {sources && <Button size="sm" icon={Plus} onClick={() => setAdding(true)}>Add source</Button>}
+        {sources && <Button size="sm" icon={Plus} onClick={add}>Add source</Button>}
       </div>
       {error && <InlineError>{`Couldn't load the external sources: ${error}`}</InlineError>}
       {sources && live.length === 0 && (
@@ -77,7 +92,8 @@ export function ExternalSources({ sources, current, error }: { sources: Source[]
         </p>
       )}
 
-      {adding && <AddSourceModal onClose={() => setAdding(false)} />}
+      {adding && <AddSourceModal create={create} onClose={() => setAdding(false)} />}
+      {made && <TokenModal name={made.name} token={made.token} onClose={() => setMade(null)} />}
       {renaming && <RenameModal source={renaming} onClose={() => setRenaming(null)} />}
       {revoking && <RevokeModal source={revoking} onClose={() => setRevoking(null)} />}
     </section>
@@ -143,18 +159,9 @@ function NameField({ form, value, onChange, error, onSubmit }: { form: string, v
   )
 }
 
-function AddSourceModal({ onClose }: { onClose: () => void }) {
-  const utils = trpc.useUtils()
+function AddSourceModal({ create, onClose }: { create: ReturnType<typeof trpc.externalSources.create.useMutation>, onClose: () => void }) {
   const form = useId()
   const [name, setName] = useState('')
-  const [made, setMade] = useState<{ name: string, token: string } | null>(null)
-  const create = trpc.externalSources.create.useMutation({
-    onSuccess: (r) => {
-      void utils.externalSources.invalidate()
-      setMade({ name: r.source.name, token: r.token })
-    },
-  })
-  if (made) return <TokenModal name={made.name} token={made.token} onClose={onClose} />
   const ready = name.trim().length > 0 && !create.isPending
   return (
     <Modal
@@ -175,7 +182,8 @@ function AddSourceModal({ onClose }: { onClose: () => void }) {
         value={name}
         onChange={(v) => {
           setName(v)
-          create.reset()
+          // Only a refusal is cleared: resetting a request on its way would let a second one start, and its token replace the first.
+          if (create.error) create.reset()
         }}
         error={nameError(create.error, name)}
         onSubmit={() => ready && create.mutate({ name: name.trim() })}
@@ -283,7 +291,7 @@ function RenameModal({ source, onClose }: { source: Source, onClose: () => void 
         value={name}
         onChange={(v) => {
           setName(v)
-          rename.reset()
+          if (rename.error) rename.reset()
         }}
         error={nameError(rename.error, name)}
         onSubmit={() => ready && rename.mutate({ id: source.id, name: name.trim() })}

@@ -8,21 +8,27 @@ const NOW = Date.parse('2026-12-18T12:00:00Z')
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
 
 // As in sensors.test.tsx: the hooks' shape only. Each test sets what a mutation returns and whether it failed.
-const { mutations, mutationError, invalidate, pending, useMutation } = vi.hoisted(() => {
+const { mutations, mutationError, invalidate, pending, reset, answer, useMutation } = vi.hoisted(() => {
   const mutations = { create: vi.fn(), rename: vi.fn(), revoke: vi.fn() }
   const mutationError = { current: null as (Error & { data?: { code: string } }) | null }
   const pending = { current: false }
   const invalidate = vi.fn()
-  const useMutation = (name: keyof typeof mutations) => (opts?: { onSuccess?: (r: never) => void }) => ({
-    isPending: pending.current,
-    error: mutationError.current,
-    reset: vi.fn(),
-    mutate: (input: unknown) => {
-      const r = mutations[name](input) as never
-      if (r !== undefined) opts?.onSuccess?.(r)
-    },
-  })
-  return { mutations, mutationError, invalidate, pending, useMutation }
+  const reset = vi.fn()
+  /** The unit's answer to a mutation that returned nothing when it was made: it arrives later. */
+  const answer: Partial<Record<keyof typeof mutations, (r: unknown) => void>> = {}
+  const useMutation = (name: keyof typeof mutations) => (opts?: { onSuccess?: (r: never) => void }) => {
+    answer[name] = r => opts?.onSuccess?.(r as never)
+    return {
+      isPending: pending.current,
+      error: mutationError.current,
+      reset: () => reset(name),
+      mutate: (input: unknown) => {
+        const r = mutations[name](input) as never
+        if (r !== undefined) opts?.onSuccess?.(r)
+      },
+    }
+  }
+  return { mutations, mutationError, invalidate, pending, reset, answer, useMutation }
 })
 
 vi.mock('@/src/utils/trpc', () => ({
@@ -48,6 +54,7 @@ beforeEach(() => {
   pending.current = false
   for (const m of Object.values(mutations)) m.mockReset()
   invalidate.mockReset()
+  reset.mockReset()
   copy.mockClear()
   vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
 })
@@ -242,6 +249,59 @@ describe('ExternalSources', () => {
     expect(mutations.create).not.toHaveBeenCalled()
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows the token of a source whose dialog was closed while it was being made', () => {
+    const { rerender } = render(<ExternalSources sources={[]} current={{}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
+    fireEvent.change(nameField(), { target: { value: 'Tank probe' } })
+    submit()
+    expect(mutations.create).toHaveBeenCalledWith({ name: 'Tank probe' })
+    pending.current = true
+    rerender(<ExternalSources sources={[]} current={{}} />)
+    // Escape, the backdrop and Cancel all close it; the unit makes the source all the same.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => answer.create?.({ source: { ...base, name: 'Tank probe' }, token: TOKEN }))
+    expect(screen.getByRole('dialog', { name: 'Token for Tank probe' })).toBeTruthy()
+    expect(screen.getByTestId('source-token').textContent).toBe(TOKEN)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(invalidate).toHaveBeenCalled()
+  })
+
+  it('makes one source at a time: a name changed while one is on its way doesn\'t free the button', () => {
+    pending.current = true
+    render(<ExternalSources sources={[posting]} current={{}} />)
+    // Opening the dialog again leaves the request that is on its way alone.
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
+    fireEvent.change(nameField(), { target: { value: 'Another' } })
+    fireEvent.change(nameField(), { target: { value: 'Another one' } })
+    expect(reset).not.toHaveBeenCalled()
+    expect((within(dialog()).getByRole('button', { name: 'Adding…' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(screen.getByTestId('source-1')).getByRole('button', { name: 'Rename' }))
+    fireEvent.change(nameField(), { target: { value: 'Reservoir' } })
+    expect(reset).not.toHaveBeenCalled()
+    expect((within(dialog()).getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('clears a refusal when the name changes, and what the last try left when the dialog opens again', () => {
+    render(<ExternalSources sources={[posting]} current={{}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
+    expect(reset.mock.calls).toEqual([['create']])
+    fireEvent.change(nameField(), { target: { value: 'Another' } })
+    expect(reset.mock.calls).toEqual([['create']])
+    cleanup()
+    reset.mockReset()
+    mutationError.current = Object.assign(new Error('another external source is called Greenhouse'), { data: { code: 'CONFLICT' } })
+    render(<ExternalSources sources={[posting]} current={{}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
+    fireEvent.change(nameField(), { target: { value: 'Greenhouse 2' } })
+    expect(reset.mock.calls).toEqual([['create'], ['create']])
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(screen.getByTestId('source-1')).getByRole('button', { name: 'Rename' }))
+    fireEvent.change(nameField(), { target: { value: 'Greenhouse 3' } })
+    expect(reset.mock.calls).toEqual([['create'], ['create'], ['rename']])
   })
 
   it('renames a source, once the name has changed', () => {
