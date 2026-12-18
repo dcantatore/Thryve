@@ -113,6 +113,32 @@ guard use the unit's own sensors.
   an external reading needs its own decision: the device can't be interlocked
   the way a probe on the unit's bus can.
 
+## Implementation notes
+
+Decided while building steps 1 to 3 (2026-12-18):
+
+- **Owning a quantity.** A source owns a quantity from the first reading of it
+  that core takes, and keeps it across restarts. Revoking the source frees the
+  quantity: the next source to post it owns it. A revoked source's row stays,
+  with what it provided.
+- **History reaches back 90 days**, as far as telemetry is kept at full
+  resolution. An older reading is refused with that reason.
+- **Each reading is stored once** per sensor and time, so a batch sent twice
+  adds nothing. A backlog goes to the card at once; live readings wait for the
+  recorder's flush (ADR 0021).
+- **A restart forgets what is current.** Sources and what they own are in the
+  database; a source's sensors come back with its next post.
+- **While the unit's clock isn't set** (a Pi has no RTC, and waits for NTP
+  after a power cut) the endpoint answers `503`, so a device sends the batch
+  again. Refusing every reading as
+  "in the future" would lose them.
+- **Sanity.** A pH outside 0–14 or a negative EC is refused.
+- **Home Assistant and HomeKit don't show these readings yet.** `hald`
+  publishes the unit's sensors to Home Assistant itself, and core's bridge
+  (ADR 0013) has no sensor entities; HomeKit (ADR 0023) carries air
+  temperature, humidity and the tank only. The recorder, Autopilot, the care
+  advice and the UI read the `HalClient` and need no change.
+
 ## Implementation order
 
 1. Settings: external sources, token create and revoke, hashed at rest.
