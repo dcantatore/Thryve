@@ -1,4 +1,5 @@
 import type { EventBus } from '../lib/eventBus'
+import { ExternalHal } from './external'
 import { MqttHalClient } from './mqttClient'
 import { SimHal } from './sim'
 import type { HalClient } from './types'
@@ -14,9 +15,14 @@ export interface HalFactoryOptions {
 /**
  * Picks the hardware backend. With no HAL_MQTT_URL the simulator runs in
  * process, so `pnpm dev` and CI work without a Pi. With it, core connects to
- * the daemon over MQTT (and to its HTTP server for stills).
+ * the daemon over MQTT (and to its HTTP server for stills). Either way the
+ * client also carries what external sources post (ADR 0033).
  */
 export async function createHal(opts: HalFactoryOptions): Promise<HalClient> {
+  return new ExternalHal(await hardware(opts), { events: opts.events })
+}
+
+async function hardware(opts: HalFactoryOptions): Promise<HalClient> {
   const url = opts.mqttUrl ?? process.env.HAL_MQTT_URL
   if (!url) {
     return new SimHal({ timeScale: Number(process.env.SIM_TIME_SCALE ?? 1), seedRun: true })

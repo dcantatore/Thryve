@@ -59,6 +59,20 @@ export interface HalClient {
   damagedFrames?(camera: 'upper' | 'lower'): number
   /** Of the boots on record, how many the USB hub didn't come up by itself. */
   hubBoots?(): { missing: number, total: number } | null
+  /**
+   * Readings from sources outside the unit (ADR 0033); only the client
+   * `createHal` returns takes them. Whether the unit's own hardware reads this
+   * quantity, which then wins over any source.
+   */
+  hasOwn?(id: SensorId): boolean
+  /**
+   * A source's reading of a quantity, current for `freshMs` after its time.
+   * True when it is the sensor's current reading; false when it is too old to
+   * be, older than the current one, or the unit reads the quantity itself.
+   */
+  offerExternal?(source: number, id: SensorId, reading: Reading, freshMs: number): boolean
+  /** Take a source's readings out of the snapshot now (it was revoked). */
+  dropExternal?(source: number): void
   subscribe(listener: (event: HalEvent) => void): Unsubscribe
   close(): Promise<void>
 }
