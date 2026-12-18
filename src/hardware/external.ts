@@ -88,17 +88,22 @@ export class ExternalHal implements HalClient {
     const until = at + freshMs
     if (this.now() >= until) return false
     this.posted.add(id)
-    const was = this.held.get(id)
+    let was = this.held.get(id)
+    // Its time passed before its timer ran: the sensor has left every snapshot since, so this one arrives as new.
+    if (was && this.now() >= was.until) {
+      this.forget(id)
+      was = undefined
+    }
     if (was) {
       const wasAt = Date.parse(was.reading.ts)
       if (at < wasAt) return false
-      // The same reading again (a batch sent twice) is current already, and no news.
-      if (at === wasAt && was.source === source) return true
       clearTimeout(was.timer)
     }
     const timer = setTimeout(() => this.expire(id), until - this.now())
     timer.unref?.()
     this.held.set(id, { source, reading, until, timer })
+    // The same reading again (a batch sent twice) is current already, and no news; only how long it stays may differ.
+    if (was && at === Date.parse(was.reading.ts) && was.source === source) return true
     if (!was) this.capsChanged()
     this.emit({ type: 'sensor', id, reading })
     return true
@@ -158,7 +163,8 @@ export class ExternalHal implements HalClient {
     for (const id of [...this.held.keys()]) {
       if (e.system.caps.sensors.includes(id)) this.forget(id)
     }
-    this.emit({ type: 'system', system: withSensors(e.system, [...this.held.keys()]) })
+    const now = this.now()
+    this.emit({ type: 'system', system: withSensors(e.system, [...this.held].filter(([, h]) => now < h.until).map(([id]) => id)) })
   }
 
   /** Its timer ran out. A reading that was replaced or dropped had its timer cleared, so this is the one held. */

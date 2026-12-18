@@ -174,6 +174,57 @@ describe('ExternalHal', () => {
     expect(events.map(e => e.type)).toEqual(['system'])
   })
 
+  it('keeps a repeated reading for as long as its latest post says, and says nothing new', () => {
+    const { hal, events } = unit()
+    hal.offerExternal(1, 'ph', ph(0), 3 * MIN)
+    events.length = 0
+    // The same reading again, from a source that now reads every five minutes.
+    expect(hal.offerExternal(1, 'ph', ph(0), 15 * MIN)).toBe(true)
+    expect(events).toEqual([])
+    vi.advanceTimersByTime(15 * MIN - 1)
+    expect(hal.snapshot().sensors.ph).toEqual(ph(0))
+    expect(events).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(hal.snapshot().sensors.ph).toBeUndefined()
+    expect(events.map(e => e.type)).toEqual(['system'])
+    // And for less long.
+    hal.offerExternal(1, 'ph', ph(15 * MIN), 15 * MIN)
+    hal.offerExternal(1, 'ph', ph(15 * MIN), MIN)
+    vi.advanceTimersByTime(MIN)
+    expect(hal.snapshot().sensors.ph).toBeUndefined()
+  })
+
+  it('announces a sensor that comes back after its time but before its timer ran', async () => {
+    let now = T0
+    const sim = new SimHal({ tickMs: 0 })
+    const hal = new ExternalHal(sim, { now: () => new Date(now) })
+    const events: HalEvent[] = []
+    hal.subscribe(e => events.push(e))
+    const caps = () => events.filter(e => e.type === 'system').map(e => (e as { system: SystemInfo }).system.caps.sensors.filter(id => id === 'ph' || id === 'ec'))
+    hal.offerExternal(1, 'ph', ph(0), 3 * MIN)
+    hal.offerExternal(1, 'ec', { ts: at(0), value: 1.4, unit: 'mS/cm', quality: 'good' }, 3 * MIN)
+    expect(caps()).toEqual([['ph'], ['ph', 'ec']])
+    // The clock is past both; no timer has run.
+    now = T0 + 3 * MIN
+    expect(hal.snapshot().system?.caps.sensors).not.toContain('ph')
+    // What hald reports meanwhile carries neither.
+    await hal.setPumpGuard({ dryGraceMs: 1000 })
+    expect(caps().at(-1)).toEqual([])
+    // A client that saw the sensor gone is told it is back.
+    events.length = 0
+    expect(hal.offerExternal(1, 'ph', ph(3 * MIN, 6.4), 3 * MIN)).toBe(true)
+    expect(events.map(e => e.type)).toEqual(['system', 'sensor'])
+    expect(caps()).toEqual([['ph']])
+    // The reading that ran out doesn't count as the current one: an older but fresh one from a slower source is taken.
+    expect(hal.offerExternal(2, 'ec', { ts: at(-MIN), value: 1.1, unit: 'mS/cm', quality: 'good' }, 15 * MIN)).toBe(true)
+    expect(hal.snapshot().sensors.ec?.value).toBe(1.1)
+    // The old timers were cleared with their readings: only the new ones run.
+    events.length = 0
+    now = T0 + 6 * MIN
+    vi.advanceTimersByTime(3 * MIN)
+    expect(caps()).toEqual([['ec']])
+  })
+
   it('lets the unit\'s own probe win: no offer is taken, and a probe added later takes over', async () => {
     const { hal, events, mutations } = unit()
     hal.offerExternal(1, 'ph', ph(0, 9.9), 3 * MIN)
