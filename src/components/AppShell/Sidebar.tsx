@@ -34,7 +34,7 @@ function savedCollapsed(): Set<string> {
 }
 
 /** A system reading with a neutral meter under it, linking to its page; `reserve`, the bottom percent hatched as unusable. */
-function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill = 'bg-meter', reserve = null }: { to: string, icon: typeof Sun, label: string, value: string, pct: number | null, readings?: ReadonlyArray<Reading | undefined>, staleAfterMs?: number, fill?: string, reserve?: number | null }) {
+function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill = 'bg-meter', reserve = null }: { to: string, icon: typeof Sun, label: string, value: string, pct: number | null, readings?: ReadonlyArray<Reading | undefined>, staleAfterMs?: readonly number[], fill?: string, reserve?: number | null }) {
   return (
     <Link to={to} className="flex flex-col gap-1.5 text-fg-2 hover:text-fg">
       <span className="flex items-center gap-1.5">
@@ -74,7 +74,7 @@ function Readings() {
       <Meter to="/light" icon={Sun} label="Light" value={l ? (l.on ? `${l.level}%` : 'off') : '…'} pct={l ? (l.on ? l.level : 0) : null} />
       <Meter to="/water" icon={Droplets} label={watering ? 'Tank · watering' : 'Tank'} value={tank ? withUnit(tank.value, tank.unit) : '—'} pct={tank ? Number(tank.value) : null} readings={[tank]} fill="bg-tank" reserve={reserve} />
       <Meter to="/sensors" icon={Thermometer} label="Air" value={air || '—'} pct={null} readings={[s.air_temp, s.humidity]} />
-      {water && <Meter to="/sensors" icon={FlaskConical} label="Water" value={water} pct={null} readings={quality.map(id => s[id])} staleAfterMs={Math.max(...quality.map(staleAfter))} />}
+      {water && <Meter to="/sensors" icon={FlaskConical} label="Water" value={water} pct={null} readings={quality.map(id => s[id])} staleAfterMs={quality.map(staleAfter)} />}
     </div>
   )
 }

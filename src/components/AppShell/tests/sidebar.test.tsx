@@ -113,6 +113,26 @@ describe('Sidebar', () => {
     expect(within(screen.getByText('pH 6.1').closest('a') as HTMLElement).queryByTestId('reading-flag')).toBeNull()
   })
 
+  it('flags the unit\'s own reading beside a slow source\'s by the unit\'s pace, not the source\'s', () => {
+    const minuteOld = (value: number, unit: string) => ({ ts: new Date(Date.now() - 60_000).toISOString(), value, unit, quality: 'good' })
+    data.set('system.info', { system: { caps: { sensors: ['ph', 'ec'] } } })
+    data.set('externalSources.list', [{ revokedAt: null, sensors: ['ph'], freshS: 900 }])
+    // pH from a source that reads every five minutes; EC from the unit's probe, which went quiet a minute ago.
+    data.set('sensors.latest', { ph: minuteOld(6.1, 'pH'), ec: minuteOld(1.4, 'mS/cm') })
+    render(<Sidebar status={online} />)
+    const water = () => within(screen.getByText(/^pH 6\.1/).closest('a') as HTMLElement)
+    expect(water().getByTestId('reading-flag').textContent).toBe('stale')
+    cleanup()
+    data.set('sensors.latest', { ph: minuteOld(6.1, 'pH'), ec: { ...minuteOld(1.4, 'mS/cm'), ts: new Date().toISOString() } })
+    render(<Sidebar status={online} />)
+    expect(water().queryByTestId('reading-flag')).toBeNull()
+    cleanup()
+    // A pH probe fitted on the unit since: the source still owns pH, and the probe's reading is a minute old.
+    data.set('devices.list', { sensors: [{ status: 'ready', ids: ['ph'] }], addable: [] })
+    render(<Sidebar status={online} />)
+    expect(water().getByTestId('reading-flag').textContent).toBe('stale')
+  })
+
   it('marks only the row whose sensor stopped reporting, and dates the bottom line by the newest', () => {
     data.set('sensors.latest', {
       water_level_pct: { ts: new Date(Date.now() - 5 * 60_000).toISOString(), value: 71, unit: '%', quality: 'good' },

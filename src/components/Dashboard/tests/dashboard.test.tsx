@@ -59,6 +59,11 @@ describe('readings on the cards Home', () => {
     expect(age('pH').className).not.toContain('text-warn')
     // The unit's own probe still reports every 10 s.
     expect(age('EC').textContent).toBe('stale · updated 1m ago')
+    cleanup()
+    // A pH probe fitted on the unit takes pH over; the source still owns it, and no longer sets its pace.
+    data.set('devices.list', { sensors: [{ status: 'ready', ids: ['ph'] }], addable: [] })
+    render(<CardsHome />)
+    expect(age('pH').textContent).toBe('stale · updated 1m ago')
   })
 
   it('marks a reading that stopped arriving, and one hald flagged as suspect', () => {
