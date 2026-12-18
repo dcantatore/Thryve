@@ -279,6 +279,51 @@ describe('POST /api/readings', () => {
     expect(canonical({ sensor: 'ec', value: 1, unit: 'µS/cm', ts: at(0) })).toMatchObject({ reading: { value: 0.001, unit: 'mS/cm' } })
   })
 
+  it('rounds a converted temperature to the two decimals the unit\'s own readings have', async () => {
+    const u = unit()
+    const { token } = await u.source()
+    expect(await u.send(token, [
+      { sensor: 'water_temp', value: 70.5, unit: '°F', ts: at(-2000) },
+      { sensor: 'water_temp', value: 31.995, unit: '°F', ts: at(-1000) },
+      { sensor: 'water_temp', value: 21.3891, unit: '°C', ts: at(0) },
+    ])).toEqual({ current: 1, history: 2, refused: [] })
+    // 21.389 and a negative zero before; what a device sends in °C is its own business.
+    expect(u.history('water_temp')).toEqual([[at(-2000), 21.39], [at(-1000), 0], [at(0), 21.3891]])
+    expect(Object.is(u.history('water_temp')[1]?.[1], 0)).toBe(true)
+  })
+
+  it('refuses a value that overflows when converted, and an EC below zero by however little', async () => {
+    const u = unit()
+    const { token } = await u.source()
+    expect(await u.send(token, [
+      { sensor: 'water_temp', value: 1e308, unit: '°F', ts: at(0) },
+      { sensor: 'ec', value: -0.1, unit: 'µS/cm', ts: at(0) },
+      { sensor: 'ec', value: -0.0001, unit: 'mS/cm', ts: at(0) },
+      { sensor: 'ec', value: 0, unit: 'µS/cm', ts: at(0) },
+    ])).toEqual({ current: 1, history: 0, refused: [
+      { index: 0, reason: 'value is too large in °F' },
+      { index: 1, reason: 'an EC can\'t be negative' },
+      { index: 2, reason: 'an EC can\'t be negative' },
+    ] })
+    expect(u.history('water_temp')).toEqual([])
+    expect(u.history('ec')).toEqual([[at(0), 0]])
+  })
+
+  it('refuses a sensor or unit nested deeper than the stack, or longer than a line, without failing the batch', async () => {
+    const u = unit()
+    const { token } = await u.source()
+    const deep = `${'['.repeat(10_000)}${']'.repeat(10_000)}`
+    const r = await u.post(token, `{"readings":[{"sensor":${deep},"value":6.1,"unit":"pH","ts":"${at(0)}"},{"sensor":"ph","value":6.1,"unit":${deep},"ts":"${at(0)}"},{"sensor":{"a":1},"value":6.1,"unit":"pH","ts":"${at(0)}"},{"sensor":"${'x'.repeat(500)}","value":6.1,"unit":"pH","ts":"${at(0)}"},{"sensor":7,"value":6.1,"unit":"pH","ts":"${at(0)}"},${JSON.stringify(ph(0))}]}`)
+    expect(r.status).toBe(200)
+    expect(await r.json()).toEqual({ current: 1, history: 0, refused: [
+      { index: 0, reason: 'sensor an array isn\'t taken: send ph, ec, water_temp' },
+      { index: 1, reason: 'unit an array isn\'t one for ph: send pH' },
+      { index: 2, reason: 'sensor an object isn\'t taken: send ph, ec, water_temp' },
+      { index: 3, reason: `sensor "${'x'.repeat(40)}…" isn't taken: send ph, ec, water_temp` },
+      { index: 4, reason: 'sensor 7 isn\'t taken: send ph, ec, water_temp' },
+    ] })
+  })
+
   it('takes a time up to 5 minutes ahead and 90 days back, to the millisecond', async () => {
     const u = unit()
     const { token } = await u.source()

@@ -24,15 +24,18 @@ export const FUTURE_SLACK_MS = 5 * 60_000
 /** History is taken as far back as telemetry is kept at full resolution: older rows have been thinned already. */
 export const HISTORY_MS = FULL_RESOLUTION_DAYS * 86_400_000
 
-const round3 = (v: number) => Math.round(v * 1000) / 1000
+/** `places` decimals, and never a negative zero. */
+const rounded = (v: number, places: number) => Math.round(v * 10 ** places) / 10 ** places + 0
 
 const CANONICAL: Record<ExternalSensor, string> = { ph: 'pH', ec: 'mS/cm', water_temp: '°C' }
 /** The units taken for each quantity, and how each becomes the canonical one. Both micro signs are in use. */
 const UNITS: Record<ExternalSensor, Array<[string, (v: number) => number]>> = {
   ph: [['pH', v => v]],
-  ec: [['mS/cm', v => v], ['µS/cm', v => round3(v / 1000)], ['μS/cm', v => round3(v / 1000)]],
-  water_temp: [['°C', v => v], ['°F', v => round3((v - 32) * 5 / 9)]],
+  ec: [['mS/cm', v => v], ['µS/cm', v => v / 1000], ['μS/cm', v => v / 1000]],
+  water_temp: [['°C', v => v], ['°F', v => (v - 32) * 5 / 9]],
 }
+/** Decimals a converted value keeps: a whole µS/cm, and a temperature as hald rounds the unit's own. */
+const CONVERTED_PLACES: Record<ExternalSensor, number> = { ph: 3, ec: 3, water_temp: 2 }
 const UNIT_HINT: Record<ExternalSensor, string> = { ph: 'pH', ec: 'mS/cm or µS/cm', water_temp: '°C or °F' }
 /** What the quantity cannot read, whatever the probe. */
 const IMPOSSIBLE: Record<ExternalSensor, (v: number) => string | null> = {
@@ -42,6 +45,8 @@ const IMPOSSIBLE: Record<ExternalSensor, (v: number) => string | null> = {
 }
 
 const Time = Reading.shape.ts
+/** How much of a wrong `sensor` or `unit` a refusal quotes. */
+const SHOWN_MAX = 40
 
 /** One reading as a device posts it. */
 export const PostedReading = z.object({
@@ -83,16 +88,25 @@ export type ReadingsOutcome = z.infer<typeof ReadingsOutcome>
 export function canonical(raw: unknown): { sensor: ExternalSensor, reading: Reading } | string {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'not a reading: send { sensor, value, unit, ts }'
   const { sensor, value, unit, ts } = raw as Record<string, unknown>
-  if (!EXTERNAL_SENSORS.includes(sensor as ExternalSensor)) return `sensor ${JSON.stringify(sensor)} isn't taken: send ${EXTERNAL_SENSORS.join(', ')}`
+  if (!EXTERNAL_SENSORS.includes(sensor as ExternalSensor)) return `sensor ${shown(sensor)} isn't taken: send ${EXTERNAL_SENSORS.join(', ')}`
   const id = sensor as ExternalSensor
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'value must be a number'
   const convert = UNITS[id].find(([u]) => u === unit)?.[1]
-  if (!convert) return `unit ${JSON.stringify(unit)} isn't one for ${id}: send ${UNIT_HINT[id]}`
+  if (!convert) return `unit ${shown(unit)} isn't one for ${id}: send ${UNIT_HINT[id]}`
   if (!Time.safeParse(ts).success) return 'ts must be an ISO 8601 time with an offset, like 2026-12-17T10:00:00Z'
   const converted = convert(value)
+  if (!Number.isFinite(converted)) return `value is too large in ${unit as string}`
+  // Before rounding: -0.1 µS/cm would round to a zero that passes.
   const impossible = IMPOSSIBLE[id](converted)
   if (impossible) return impossible
-  return { sensor: id, reading: { ts: new Date(ts as string).toISOString(), value: converted, unit: CANONICAL[id], quality: 'good' } }
+  return { sensor: id, reading: { ts: new Date(ts as string).toISOString(), value: unit === CANONICAL[id] ? converted : rounded(converted, CONVERTED_PLACES[id]), unit: CANONICAL[id], quality: 'good' } }
+}
+
+/** A field that isn't what was asked for, named in a refusal. Never serialised whole: it can be nested deeper than the stack. */
+function shown(v: unknown): string {
+  if (typeof v === 'string') return JSON.stringify(v.length > SHOWN_MAX ? `${v.slice(0, SHOWN_MAX)}…` : v)
+  if (typeof v === 'object' && v !== null) return Array.isArray(v) ? 'an array' : 'an object'
+  return String(v)
 }
 
 export interface IngestDeps {
