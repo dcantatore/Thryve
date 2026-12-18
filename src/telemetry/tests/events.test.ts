@@ -9,7 +9,7 @@ import { createCallerFactory } from '../../server/trpc'
 import { MemoryStore } from '../../store/memory'
 import { SqliteStore } from '../../store/sqlite'
 import type { ActuatorEvent, Store } from '../../store/types'
-import { eventsBetween, intervals, MAX_EVENTS, MAX_SPAN_DAYS, mergeSteps, parseEventsQuery, runsFromSamples, type EventsReply } from '../events'
+import { eventsBetween, intervals, MAX_EVENTS, MAX_ROWS, MAX_SPAN_DAYS, mergeSteps, parseEventsQuery, runsFromSamples, type EventsReply } from '../events'
 
 const T0 = Date.parse('2026-12-18T06:00:00.000Z')
 const MIN = 60_000
@@ -227,6 +227,32 @@ for (const [name, make] of [['MemoryStore', () => new MemoryStore()], ['SqliteSt
       // Under the cap nothing is dropped.
       expect((await all(store, 0, 10 * MIN, ['light'])).truncated).toBe(false)
       store.close()
+    })
+
+    it('reads no more than MAX_ROWS of an actuator, and no more than MAX_EVENTS runs from telemetry', async () => {
+      const store = make()
+      // On and off every two minutes for 30 days: more rows than one reply reads.
+      store.actuatorEvents.add(pump(-DAY, 100))
+      for (let i = 0; i < 30 * 24 * 30; i++) store.actuatorEvents.add(pump(i * 2 * MIN, i % 2 ? 0 : 100))
+      store.telemetry.flush()
+      const late = () => new Date(T0 + 31 * DAY)
+      const r = await eventsBetween({ store, now: late }, { from: new Date(T0), to: new Date(T0 + 30 * DAY), kinds: ['pump'] })
+      expect(r.truncated).toBe(true)
+      expect(r.events).toHaveLength(MAX_EVENTS)
+      // The newest are kept, and the row from before the window opens nothing.
+      expect(r.events.at(-1)).toEqual({ kind: 'pump', start: at((30 * 24 * 30 - 2) * 2 * MIN), end: at((30 * 24 * 30 - 1) * 2 * MIN) })
+      expect(MAX_ROWS).toBeLessThan(30 * 24 * 30)
+
+      const sampled = make()
+      // A one-minute run every 10 minutes for 15 days, on no record: 2,160 runs.
+      for (let i = 0; i < 15 * 144; i++) sampled.telemetry.add([{ ts: at(i * 10 * MIN), sensor: 'pump_a', value: 1 }])
+      sampled.telemetry.flush()
+      const s = await eventsBetween({ store: sampled, now: late }, { from: new Date(T0), to: new Date(T0 + 30 * DAY), kinds: ['pump'] })
+      expect(s.truncated).toBe(true)
+      expect(s.events).toHaveLength(MAX_EVENTS)
+      expect(s.events.at(-1)).toEqual({ kind: 'pump', start: at((15 * 144 - 1) * 10 * MIN), end: at((15 * 144 - 1) * 10 * MIN + MIN) })
+      store.close()
+      sampled.close()
     })
 
     it('over the cap, merges the light\'s brightness steps before it drops anything', async () => {
