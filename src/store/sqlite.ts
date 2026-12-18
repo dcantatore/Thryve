@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { SensorId } from '../hardware/contract'
 import type { AutomationRule } from '../autopilot/types'
 import * as t from '../db/schema'
-import { downsample, pointKey } from './memory'
-import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
+import { downsample, pointKey, windowed } from './memory'
+import type { ActuatorEvent, AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, RecordedActuator, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
 import { DEFAULT_SETTINGS, LAST_POST_WRITE_MS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
 
 export interface SqliteStoreOptions {
@@ -26,6 +26,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 export const MAX_HELD_TELEMETRY = 5_000
 /** How many times `telemetry.addOnce` looks up in one query. */
 const ONCE_SLICE = 500
+
+const ACTUATOR_EVENT = { ts: t.actuatorEvents.ts, actuator: t.actuatorEvents.actuator, level: t.actuatorEvents.level }
 
 /**
  * Migrations live in src/db/migrations. From source (vitest/tsx) that is next
@@ -47,6 +49,8 @@ export class SqliteStore implements Store {
   private readonly db
   /** Rows waiting for the next flush (ADR-0021). */
   private heldTelemetry: TelemetryPoint[] = []
+  /** The light's and pump's changes waiting for the same flush (ADR 0034). */
+  private heldActuator: ActuatorEvent[] = []
   /** A full buffer's own flush failed: new samples leave retrying to the timer until a flush lands. */
   private capFlushFailed = false
   /** Newest detail of active alerts whose rows still hold an older one, by alert id. */
@@ -298,10 +302,15 @@ export class SqliteStore implements Store {
       return fresh.length
     },
     flush: (): boolean => {
-      if (this.heldTelemetry.length === 0) return true
+      if (this.heldTelemetry.length === 0 && this.heldActuator.length === 0) return true
       try {
-        this.db.insert(t.telemetry).values(this.heldTelemetry).run()
+        // One transaction: the light's and pump's changes land on pages this write dirties anyway.
+        this.sqlite.transaction(() => {
+          if (this.heldTelemetry.length) this.db.insert(t.telemetry).values(this.heldTelemetry).run()
+          if (this.heldActuator.length) this.db.insert(t.actuatorEvents).values(this.heldActuator).run()
+        })()
         this.heldTelemetry = []
+        this.heldActuator = []
         this.capFlushFailed = false
         return true
       }
@@ -326,6 +335,43 @@ export class SqliteStore implements Store {
       // By time, not by row: a source's backlog (ADR 0033) is older than rows stored before it. Per sensor, for the index.
       const firsts = SensorId.options.map(sensor => this.db.select({ ts: sql<string | null>`min(${t.telemetry.ts})` }).from(t.telemetry).where(eq(t.telemetry.sensor, sensor)).get()?.ts).filter(ts => !!ts) as string[]
       return firsts.length ? firsts.reduce((a, b) => (a < b ? a : b)) : null
+    },
+    newestStoredTs: (sensors: readonly SensorId[]): string | null => {
+      // Per sensor, for the index, as `oldestTs` reads.
+      const lasts = sensors.map(sensor => this.db.select({ ts: sql<string | null>`max(${t.telemetry.ts})` }).from(t.telemetry).where(eq(t.telemetry.sensor, sensor)).get()?.ts).filter(ts => !!ts) as string[]
+      return lasts.length ? lasts.reduce((a, b) => (a > b ? a : b)) : null
+    },
+    above: (sensor: SensorId, fromTs: string, toTs: string, min: number): string[] => {
+      const rows = this.db.select({ ts: t.telemetry.ts }).from(t.telemetry)
+        .where(and(eq(t.telemetry.sensor, sensor), gte(t.telemetry.ts, fromTs), lt(t.telemetry.ts, toTs), gte(t.telemetry.value, min))).orderBy(asc(t.telemetry.ts)).all().map(r => r.ts)
+      const held = this.heldTelemetry.filter(p => p.sensor === sensor && p.ts >= fromTs && p.ts < toTs && p.value >= min).map(p => p.ts)
+      return held.length ? [...rows, ...held].sort() : rows
+    },
+  }
+
+  actuatorEvents = {
+    add: (e: ActuatorEvent): void => {
+      this.heldActuator.push(e)
+      // As telemetry: a card that refuses writes must not grow memory.
+      this.heldActuator.splice(0, this.heldActuator.length - MAX_HELD_TELEMETRY)
+    },
+    last: (actuator: RecordedActuator): ActuatorEvent | null =>
+      this.heldActuator.findLast(e => e.actuator === actuator)
+      ?? this.db.select(ACTUATOR_EVENT).from(t.actuatorEvents).where(eq(t.actuatorEvents.actuator, actuator)).orderBy(desc(t.actuatorEvents.ts), desc(t.actuatorEvents.id)).limit(1).get()
+      ?? null,
+    firstTs: (actuator: RecordedActuator): string | null =>
+      this.db.select({ ts: t.actuatorEvents.ts }).from(t.actuatorEvents).where(eq(t.actuatorEvents.actuator, actuator)).orderBy(asc(t.actuatorEvents.ts)).limit(1).get()?.ts
+      ?? this.heldActuator.find(e => e.actuator === actuator)?.ts
+      ?? null,
+    range: (actuator: RecordedActuator, fromTs: string, toTs: string, limit: number): ActuatorEvent[] => {
+      const of = eq(t.actuatorEvents.actuator, actuator)
+      // Each of the three reads the (actuator, ts) index from one end, so none scans.
+      const before = this.db.select(ACTUATOR_EVENT).from(t.actuatorEvents).where(and(of, lt(t.actuatorEvents.ts, fromTs))).orderBy(desc(t.actuatorEvents.ts), desc(t.actuatorEvents.id)).limit(1).all()
+      const inside = this.db.select(ACTUATOR_EVENT).from(t.actuatorEvents).where(and(of, gte(t.actuatorEvents.ts, fromTs), lt(t.actuatorEvents.ts, toTs))).orderBy(desc(t.actuatorEvents.ts), desc(t.actuatorEvents.id)).limit(limit).all().reverse()
+      const after = this.db.select(ACTUATOR_EVENT).from(t.actuatorEvents).where(and(of, gte(t.actuatorEvents.ts, toTs))).orderBy(asc(t.actuatorEvents.ts), asc(t.actuatorEvents.id)).limit(1).all()
+      const held = this.heldActuator.filter(e => e.actuator === actuator)
+      // Held rows are newer than every stored one, so the stored three are already in place around them.
+      return held.length ? windowed([...before, ...inside, ...after, ...held], fromTs, toTs, limit) : [...before, ...inside, ...after]
     },
   }
 

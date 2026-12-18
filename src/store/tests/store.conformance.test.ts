@@ -236,6 +236,51 @@ for (const [name, make] of impls) {
       expect(store.telemetry.range('ph', at(0, 0), at(3, 0), 1000)).toHaveLength(1)
     })
 
+    it('telemetry knows the last stored row of the sensors asked about, and when a sensor read a value or more', () => {
+      store = make()
+      const at = (min: number) => new Date(Date.UTC(2026, 0, 1, 0, min)).toISOString()
+      expect(store.telemetry.newestStoredTs(['air_temp', 'pump_a'])).toBeNull()
+      store.telemetry.add([{ ts: at(1), sensor: 'air_temp', value: 20 }, { ts: at(9), sensor: 'ph', value: 6 }, ...[0, 0.9, 1.1, 0.02, 0.1].map((value, i) => ({ ts: at(i + 2), sensor: 'pump_a' as const, value }))])
+      store.telemetry.flush()
+      expect(store.telemetry.newestStoredTs(['air_temp', 'pump_a'])).toBe(at(6))
+      expect(store.telemetry.newestStoredTs(['humidity'])).toBeNull()
+      // At or above the value, from the start of the window up to its end, held rows too.
+      store.telemetry.add([{ ts: at(7), sensor: 'pump_a', value: 0.5 }, { ts: at(8), sensor: 'pump_a', value: 0.5 }])
+      expect(store.telemetry.above('pump_a', at(0), at(8), 0.1)).toEqual([at(3), at(4), at(6), at(7)])
+      expect(store.telemetry.above('pump_a', at(4), at(6), 0.1)).toEqual([at(4)])
+      expect(store.telemetry.above('pump_w', at(0), at(8), 0.1)).toEqual([])
+    })
+
+    it('actuator events read back held and stored, around a window and capped to its newest rows', () => {
+      store = make()
+      const at = (min: number) => new Date(Date.UTC(2026, 0, 1, 0, min)).toISOString()
+      expect(store.actuatorEvents.last('light')).toBeNull()
+      expect(store.actuatorEvents.firstTs('light')).toBeNull()
+      expect(store.actuatorEvents.range('light', at(0), at(60), 10)).toEqual([])
+      const light = [[1, 0], [10, 80], [20, 40], [30, null], [40, 100], [50, 0]].map(([min, level]) => ({ ts: at(min as number), actuator: 'light' as const, level }))
+      for (const e of light.slice(0, 4)) store.actuatorEvents.add(e)
+      store.actuatorEvents.add({ ts: at(15), actuator: 'pump', level: 100 })
+      // Held: read before any write.
+      expect(store.actuatorEvents.last('light')).toEqual(light[3])
+      expect(store.actuatorEvents.firstTs('light')).toBe(at(1))
+      expect(store.actuatorEvents.range('light', at(0), at(60), 10)).toEqual(light.slice(0, 4))
+      store.telemetry.flush()
+      for (const e of light.slice(4)) store.actuatorEvents.add(e)
+      expect(store.actuatorEvents.last('light')).toEqual(light[5])
+      expect(store.actuatorEvents.last('pump')).toEqual({ ts: at(15), actuator: 'pump', level: 100 })
+      expect(store.actuatorEvents.firstTs('pump')).toBe(at(15))
+      // The row before the window and the row after it come too; one at the window's end is after it.
+      expect(store.actuatorEvents.range('light', at(10), at(40), 10)).toEqual(light.slice(0, 5))
+      expect(store.actuatorEvents.range('light', at(11), at(45), 10)).toEqual(light.slice(1, 6))
+      expect(store.actuatorEvents.range('light', at(51), at(60), 10)).toEqual([light[5]])
+      // Capped to the newest in the window, stored and held alike.
+      expect(store.actuatorEvents.range('light', at(5), at(45), 2)).toEqual([light[0], light[3], light[4], light[5]])
+      expect(store.actuatorEvents.range('light', at(5), at(35), 2)).toEqual([light[0], light[2], light[3], light[4]])
+      store.telemetry.flush()
+      expect(store.actuatorEvents.range('light', at(0), at(60), 10)).toEqual(light)
+      expect(store.actuatorEvents.range('pump', at(0), at(60), 10)).toEqual([{ ts: at(15), actuator: 'pump', level: 100 }])
+    })
+
     it('telemetry knows its first row, and that there may be none', () => {
       store = make()
       expect(store.telemetry.oldestTs()).toBeNull()
@@ -947,6 +992,67 @@ describe('SqliteStore on disk', () => {
       const after = new SqliteStore({ url })
       expect(after.externalSources.list()).toMatchObject([{ name: 'pH box', tokenHash: 'aa', sensors: ['ph'], lastPostAt: at(LAST_POST_WRITE_MS + 120_000) }])
       after.close()
+    }))
+
+    it('writes the light\'s and pump\'s changes with the telemetry flush, and keeps them when the card refuses it', onDisk(({ store, card, walBytes }) => {
+      const rows = () => (card.prepare('SELECT count(*) AS n FROM actuator_events').get() as { n: number }).n
+      store.telemetry.add([point(1)])
+      store.telemetry.flush()
+      const before = walBytes()
+      store.actuatorEvents.add({ ts: point(2).ts, actuator: 'light', level: 80 })
+      store.actuatorEvents.add({ ts: point(3).ts, actuator: 'pump', level: 100 })
+      expect(walBytes()).toBe(before)
+      expect(rows()).toBe(0)
+      // With no telemetry waiting they are still written.
+      expect(store.telemetry.flush()).toBe(true)
+      expect(rows()).toBe(2)
+      // One transaction with the telemetry: a refused write keeps both for the next try.
+      failWrites(card)
+      store.telemetry.add([point(4)])
+      store.actuatorEvents.add({ ts: point(4).ts, actuator: 'pump', level: 0 })
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      expect(store.telemetry.flush()).toBe(false)
+      expect(rows()).toBe(2)
+      expect(store.actuatorEvents.last('pump')).toMatchObject({ level: 0 })
+      card.exec('DROP TRIGGER card_failed')
+      expect(store.telemetry.flush()).toBe(true)
+      expect(rows()).toBe(3)
+      expect(stored(card)).toBe(2)
+    }))
+
+    it('adds little to the card\'s writes: a sunrise ramp and a pump run through the Recorder', onDisk(({ store, walBytes }) => {
+      let t = Date.parse('2026-12-17T00:00:00.000Z')
+      const sensors = ['air_temp', 'humidity', 'pcb_temp', 'water_distance', 'water_level_pct', 'pump_v', 'pump_a', 'pump_w'] as const
+      const state = (on: boolean, level: number) => ({ on, level, since: new Date(t).toISOString(), fault: null, remainingS: null })
+      /** Three hours as the unit lives them (short of a WAL checkpoint): a sample a minute, a flush every five, and whatever `actuators` does each minute. */
+      const hours = (actuators: (r: Recorder, minute: number) => void) => {
+        const r = new Recorder({ store, events: createEventBus(), now: () => new Date(t) })
+        const start = walBytes()
+        for (let minute = 0; minute < 180; minute++) {
+          t += 60_000
+          for (const id of sensors) r.onHal({ type: 'sensor', id, reading: { ts: new Date(t).toISOString(), value: minute, unit: 'x', quality: 'good' } })
+          actuators(r, minute)
+          if (minute % 5 === 4) r.flush()
+        }
+        return (walBytes() - start) / FRAME
+      }
+      const quiet = hours(() => undefined)
+      // A 45-minute sunrise, a step a minute, then a 5-minute pump run.
+      const curve = (minute: number) => Math.round(Math.max(0, Math.min(100, (minute - 30) * (100 / 45))))
+      const busy = hours((r, minute) => {
+        r.onHal({ type: 'actuator', id: 'light', state: state(curve(minute) > 0, curve(minute)) })
+        if (minute === 120) r.onHal({ type: 'actuator', id: 'pump', state: state(true, 100) })
+        if (minute === 125) r.onHal({ type: 'actuator', id: 'pump', state: state(false, 0) })
+      })
+      const rows = (actuator: 'light' | 'pump') => store.actuatorEvents.range(actuator, '2026-12-17T00:00:00.000Z', '2026-12-18T00:00:00.000Z', 5000)
+      // 45 one-minute steps become about 20 rows, the last of them the full level; the pump's run is three with its first "off".
+      expect(rows('light').length).toBeGreaterThan(15)
+      expect(rows('light').length).toBeLessThan(25)
+      expect(rows('light').at(-1)?.level).toBe(100)
+      expect(rows('pump').map(r => r.level)).toEqual([100, 0])
+      // Measured: 430 frames for three quiet hours and 43 more for these, 3 or 4 for each flush that carries a change.
+      expect(busy - quiet).toBeLessThan(60)
+      store.close()
     }))
 
     it('holds telemetry off the card, and serves it without a write', onDisk(({ store, card, walBytes }) => {

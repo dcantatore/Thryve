@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEventBus } from '../../lib/eventBus'
 import { MemoryStore } from '../../store/memory'
-import { LIGHT_HOURS_KEY, Recorder } from '../recorder'
+import { LEVEL_SETTLE_MS, LIGHT_HOURS_KEY, Recorder } from '../recorder'
 
 describe('Recorder', () => {
   afterEach(() => {
@@ -96,5 +96,140 @@ describe('Recorder', () => {
     t = 3 * 3_600_000
     r.stop()
     expect(store.counters.get(LIGHT_HOURS_KEY)).toBe(3)
+  })
+
+  describe('the light\'s and pump\'s changes (ADR 0034)', () => {
+    const T0 = Date.parse('2026-12-18T06:00:00.000Z')
+    const MIN = 60_000
+    const at = (ms: number) => new Date(T0 + ms).toISOString()
+    function recording(store = new MemoryStore()) {
+      let t = T0
+      const r = new Recorder({ store, events: createEventBus(), now: () => new Date(t) })
+      const state = (level: number) => ({ on: level > 0, level, since: 't', fault: null, remainingS: null })
+      const light = (ms: number, level: number) => {
+        t = T0 + ms
+        r.onHal({ type: 'actuator', id: 'light', state: state(level) })
+      }
+      const pump = (ms: number, on: boolean) => {
+        t = T0 + ms
+        r.onHal({ type: 'actuator', id: 'pump', state: { ...state(on ? 100 : 0), remainingS: on ? 300 : null } })
+      }
+      const rows = (actuator: 'light' | 'pump') => store.actuatorEvents.range(actuator, at(-86_400_000), at(86_400_000), 1000).map(e => [e.ts, e.level])
+      return { store, r, light, pump, rows, set: (ms: number) => (t = T0 + ms) }
+    }
+
+    it('records each turn on and off once, however often hald repeats the state', () => {
+      const u = recording()
+      // The first state seen is recorded even when it is off: the record begins there.
+      u.light(0, 0)
+      u.pump(0, false)
+      u.light(MIN, 80)
+      u.light(2 * MIN, 80)
+      u.pump(3 * MIN, true)
+      u.pump(4 * MIN, true)
+      u.pump(8 * MIN, false)
+      u.pump(9 * MIN, false)
+      u.light(10 * MIN, 0)
+      expect(u.rows('light')).toEqual([[at(0), 0], [at(MIN), 80], [at(10 * MIN), 0]])
+      expect(u.rows('pump')).toEqual([[at(0), 0], [at(3 * MIN), 100], [at(8 * MIN), 0]])
+    })
+
+    it('records a ramp every 5 points, not every step, and its last step once it has held', () => {
+      const u = recording()
+      u.light(0, 0)
+      for (let i = 1; i <= 33; i++) u.light(i * MIN, i * 3)
+      u.light(34 * MIN, 100)
+      // 0, then on at 3, then each time it is 5 from the last row: 9, 15, … 99.
+      expect(u.rows('light').map(r => r[1])).toEqual([0, 3, 9, 15, 21, 27, 33, 39, 45, 51, 57, 63, 69, 75, 81, 87, 93, 99])
+      // 100 is one point from 99: nothing until it has held for five minutes, then a row at the time it began.
+      u.set(34 * MIN + LEVEL_SETTLE_MS - 1)
+      u.r.flush()
+      expect(u.rows('light')).toHaveLength(18)
+      u.set(34 * MIN + LEVEL_SETTLE_MS)
+      u.r.flush()
+      expect(u.rows('light').at(-1)).toEqual([at(34 * MIN), 100])
+      u.r.flush()
+      expect(u.rows('light')).toHaveLength(19)
+    })
+
+    it('forgets a small change that went back before it settled', () => {
+      const u = recording()
+      u.light(0, 50)
+      u.light(MIN, 52)
+      u.light(2 * MIN, 50)
+      u.set(30 * MIN)
+      u.r.flush()
+      expect(u.rows('light')).toEqual([[at(0), 50]])
+    })
+
+    it('ends what is on where hald goes offline, and records it again only when it is seen on', () => {
+      const u = recording()
+      u.light(0, 80)
+      u.pump(0, false)
+      u.set(10 * MIN)
+      u.r.onHal({ type: 'availability', online: false })
+      expect(u.rows('light')).toEqual([[at(0), 80], [at(10 * MIN), null]])
+      // Nothing was on, so nothing ends.
+      expect(u.rows('pump')).toEqual([[at(0), 0]])
+      u.r.onHal({ type: 'availability', online: true })
+      // Off after a gap is what the record already shows.
+      u.light(12 * MIN, 0)
+      expect(u.rows('light')).toHaveLength(2)
+      u.light(15 * MIN, 80)
+      expect(u.rows('light').at(-1)).toEqual([at(15 * MIN), 80])
+      // Offline twice ends it once.
+      u.set(20 * MIN)
+      u.r.onHal({ type: 'availability', online: false })
+      u.r.onHal({ type: 'availability', online: false })
+      expect(u.rows('light')).toHaveLength(4)
+    })
+
+    it('ends what is on when it stops, with a small change still waiting written first', () => {
+      const u = recording()
+      u.r.start()
+      u.light(0, 80)
+      u.light(MIN, 82)
+      u.pump(2 * MIN, true)
+      u.set(3 * MIN)
+      u.r.stop()
+      expect(u.rows('light')).toEqual([[at(0), 80], [at(MIN), 82], [at(3 * MIN), null]])
+      expect(u.rows('pump')).toEqual([[at(2 * MIN), 100], [at(3 * MIN), null]])
+      // A recorder that never started watched nothing, and ends nothing.
+      const idle = recording()
+      idle.light(0, 80)
+      idle.r.stop()
+      expect(idle.rows('light')).toEqual([[at(0), 80]])
+    })
+
+    it('after a power cut, ends what was on at the last telemetry that reached the card', () => {
+      const store = new MemoryStore()
+      store.actuatorEvents.add({ ts: at(0), actuator: 'light', level: 80 })
+      store.actuatorEvents.add({ ts: at(0), actuator: 'pump', level: 0 })
+      // A source's reading dated ahead of the unit's clock (ADR 0033) says nothing about when core last ran.
+      store.telemetry.add([{ ts: at(40 * MIN), sensor: 'air_temp', value: 20 }, { ts: at(44 * MIN), sensor: 'ph', value: 6 }])
+      const u = recording(store)
+      u.set(180 * MIN)
+      u.r.start()
+      expect(u.rows('light')).toEqual([[at(0), 80], [at(40 * MIN), null]])
+      expect(u.rows('pump')).toEqual([[at(0), 0]])
+      // The light is seen on again when hald reports it, not from the cut.
+      u.light(181 * MIN, 80)
+      expect(u.rows('light').at(-1)).toEqual([at(181 * MIN), 80])
+      u.r.stop()
+    })
+
+    it('with no telemetry since, ends it at its own row; a record that already ended is left alone', () => {
+      const store = new MemoryStore()
+      store.actuatorEvents.add({ ts: at(0), actuator: 'light', level: 80 })
+      store.actuatorEvents.add({ ts: at(0), actuator: 'pump', level: 100 })
+      store.actuatorEvents.add({ ts: at(MIN), actuator: 'pump', level: null })
+      store.telemetry.add([{ ts: at(-MIN), sensor: 'air_temp', value: 20 }])
+      const u = recording(store)
+      u.set(60 * MIN)
+      u.r.start()
+      expect(u.rows('light')).toEqual([[at(0), 80], [at(0), null]])
+      expect(u.rows('pump')).toEqual([[at(0), 100], [at(MIN), null]])
+      u.r.stop()
+    })
   })
 })

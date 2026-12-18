@@ -270,6 +270,11 @@ export interface AnalysisPoint { ts: string, value: number, captureId: string }
 /** What the table holds per analyser@version. */
 export interface AnalyzerStats { analyzer: string, version: number, source: 'device' | 'remote', rows: number, captures: number, firstTs: string, lastTs: string }
 export interface TelemetryPoint { ts: string, sensor: SensorId, value: number }
+/** The actuators whose on and off times are recorded (ADR 0034). */
+export const RECORDED_ACTUATORS = ['light', 'pump'] as const
+export type RecordedActuator = typeof RECORDED_ACTUATORS[number]
+/** What an actuator was seen to change to: 0–100, 0 when off, null when core stopped knowing from here on. */
+export interface ActuatorEvent { ts: string, actuator: RecordedActuator, level: number | null }
 /** One off-card backup attempt (ADR-0021). A finished download counts as a success. */
 export interface BackupRecord {
   id: number
@@ -502,6 +507,25 @@ export interface Store {
     thin(sensors: readonly SensorId[], fromTs: string, toTs: string, bucketMin: number): number
     /** The first stored row's time, which is where thinning starts. */
     oldestTs(): string | null
+    /** The last stored row's time among these sensors: held rows don't count, a power cut would lose them. */
+    newestStoredTs(sensors: readonly SensorId[]): string | null
+    /** The times in [fromTs, toTs) the sensor read `min` or more, oldest first; held rows too. */
+    above(sensor: SensorId, fromTs: string, toTs: string, min: number): string[]
+  }
+  /** The light's and pump's changes (ADR 0034). Rows are few, kept for good, and never thinned. */
+  actuatorEvents: {
+    /** Held in memory and written by the next `telemetry.flush`, in its transaction (ADR-0021). */
+    add(e: ActuatorEvent): void
+    /** The actuator's newest row, held ones too. */
+    last(actuator: RecordedActuator): ActuatorEvent | null
+    /** The actuator's oldest row's time: where its record begins. */
+    firstTs(actuator: RecordedActuator): string | null
+    /**
+     * The actuator's rows in [fromTs, toTs), with the one before them and the one after, which say
+     * how the window opens and how its last interval ends; oldest first, held ones too. Only the
+     * newest `limit` of those in the window.
+     */
+    range(actuator: RecordedActuator, fromTs: string, toTs: string, limit: number): ActuatorEvent[]
   }
   externalSources: {
     /** Oldest first, revoked ones too. */
