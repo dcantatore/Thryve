@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { lastUpdate, ReadingAge, readingAge, ReadingFlag, readingFlag, ReadingsUpdated, STALE_AFTER_MS } from '../ReadingAge'
+import { lastUpdate, ReadingAge, readingAge, ReadingFlag, readingFlag, ReadingsUpdated, STALE_AFTER_MS, useStaleAfter } from '../ReadingAge'
 
-const { clock } = vi.hoisted(() => ({ clock: { data: undefined as { ts: string } | undefined, dataUpdatedAt: 0 } }))
+const { clock, sources, devices } = vi.hoisted(() => ({
+  devices: { data: undefined as { sensors: Array<{ status: string, ids: string[] }> } | undefined },
+  clock: { data: undefined as { ts: string } | undefined, dataUpdatedAt: 0 },
+  sources: { data: undefined as Array<{ revokedAt: string | null, sensors: string[], freshS: number }> | undefined },
+}))
 
-vi.mock('@/src/utils/trpc', () => ({ trpc: { system: { healthcheck: { useQuery: () => clock } } } }))
+vi.mock('@/src/utils/trpc', () => ({ trpc: { system: { healthcheck: { useQuery: () => clock } }, externalSources: { list: { useQuery: () => sources } }, devices: { list: { useQuery: () => devices } } } }))
 
 const NOW = Date.parse('2026-11-06T12:00:00Z')
 const taken = (msAgo: number, quality: 'good' | 'stale' | 'suspect' = 'good') => ({ ts: new Date(NOW - msAgo).toISOString(), quality })
@@ -33,6 +37,45 @@ describe('readingAge', () => {
   it('reads old and suspect as stale', () => {
     expect(readingAge([taken(60_000, 'suspect')], NOW).text).toBe('stale · updated 1m ago')
   })
+
+  it('gives a reading from a slower source its own limit', () => {
+    expect(readingAge([taken(120_000)], NOW, 180_000)).toEqual({ text: 'updated 2m ago', warn: false })
+    expect(readingAge([taken(181_000)], NOW, 180_000)).toEqual({ text: 'stale · updated 3m ago', warn: true })
+  })
+})
+
+describe('useStaleAfter', () => {
+  afterEach(() => {
+    sources.data = undefined
+    devices.data = undefined
+  })
+
+  it('is hald\'s limit for the unit\'s own sensors, and before the sources are known', () => {
+    expect(renderHook(() => useStaleAfter()).result.current('ph')).toBe(STALE_AFTER_MS)
+    sources.data = [{ revokedAt: null, sensors: ['ph'], freshS: 180 }]
+    expect(renderHook(() => useStaleAfter()).result.current('air_temp')).toBe(STALE_AFTER_MS)
+  })
+
+  it('is as long as the source\'s readings stay current for what a live source provides', () => {
+    sources.data = [{ revokedAt: null, sensors: ['ph', 'ec'], freshS: 180 }, { revokedAt: '2026-11-01T00:00:00Z', sensors: ['water_temp'], freshS: 900 }]
+    const { result } = renderHook(() => useStaleAfter())
+    expect(result.current('ec')).toBe(180_000)
+    expect(result.current('water_temp')).toBe(STALE_AFTER_MS)
+  })
+
+  it('holds a probe on the unit to hald\'s limit, though a source still owns the quantity it took over', () => {
+    sources.data = [{ revokedAt: null, sensors: ['ph', 'ec'], freshS: 900 }]
+    devices.data = { sensors: [{ status: 'ready', ids: ['ph'] }, { status: 'absent', ids: ['ec'] }, { status: 'ready', ids: ['air_temp', 'humidity'] }] }
+    const { result } = renderHook(() => useStaleAfter())
+    expect(result.current('ph')).toBe(STALE_AFTER_MS)
+    // A probe that doesn't answer provides nothing: the source's reading is the one shown.
+    expect(result.current('ec')).toBe(900_000)
+  })
+
+  it('never goes under hald\'s limit for a source that reads fast', () => {
+    sources.data = [{ revokedAt: null, sensors: ['ph'], freshS: 6 }]
+    expect(renderHook(() => useStaleAfter()).result.current('ph')).toBe(STALE_AFTER_MS)
+  })
 })
 
 describe('readingFlag', () => {
@@ -45,6 +88,21 @@ describe('readingFlag', () => {
     expect(readingFlag([taken(2_000), taken(STALE_AFTER_MS + 1000)], NOW)).toBe('stale')
     expect(readingFlag([taken(2_000, 'stale')], NOW)).toBe('stale')
     expect(readingFlag([taken(2_000), taken(1_000, 'suspect')], NOW)).toBe('suspect')
+  })
+})
+
+describe('readings with a limit each', () => {
+  it('holds each to its own, so a slow source doesn\'t lengthen the limit of the reading beside it', () => {
+    // pH from a source that reads every five minutes, EC from the unit's probe: both a minute old.
+    expect(readingFlag([taken(60_000), taken(60_000)], NOW, [900_000, STALE_AFTER_MS])).toBe('stale')
+    expect(readingFlag([taken(60_000), taken(2_000)], NOW, [900_000, STALE_AFTER_MS])).toBeNull()
+    expect(readingFlag([taken(901_000), taken(2_000)], NOW, [900_000, STALE_AFTER_MS])).toBe('stale')
+    // By place, past a reading that isn't there, and hald's limit where none is given.
+    expect(readingFlag([undefined, taken(60_000)], NOW, [900_000, STALE_AFTER_MS])).toBe('stale')
+    expect(readingFlag([undefined, taken(60_000)], NOW, [STALE_AFTER_MS, 900_000])).toBeNull()
+    expect(readingFlag([taken(2_000), taken(60_000)], NOW, [900_000])).toBe('stale')
+    expect(readingAge([undefined, taken(60_000)], NOW, [900_000, STALE_AFTER_MS])).toEqual({ text: 'stale · updated 1m ago', warn: true })
+    expect(readingAge([undefined, taken(60_000)], NOW, [STALE_AFTER_MS, 900_000])).toEqual({ text: 'updated 1m ago', warn: false })
   })
 })
 
@@ -109,6 +167,20 @@ describe('ReadingAge', () => {
     expect(flag.textContent).toBe('stale')
     expect(flag.className).toContain('text-warn')
     expect(flag.className).toContain('text-right')
+  })
+
+  it('holds the flag and the amber back for a reading given a longer limit', () => {
+    render(
+      <>
+        <ReadingFlag readings={[taken(60_000)]} staleAfterMs={180_000} />
+        <ReadingAge readings={[taken(60_000)]} staleAfterMs={180_000} />
+      </>,
+    )
+    expect(screen.queryByTestId('reading-flag')).toBeNull()
+    expect(shown().className).toContain('text-fg-3')
+    act(() => void vi.advanceTimersByTime(121_000))
+    expect(screen.getByTestId('reading-flag').textContent).toBe('stale')
+    expect(shown().className).toContain('text-warn')
   })
 
   it('ticks one updated line for a group, turning amber when the newest goes quiet', () => {

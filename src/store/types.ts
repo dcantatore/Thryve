@@ -389,6 +389,25 @@ export interface PodBoxRead {
   ts: string
 }
 
+/** A device registered to post readings to `POST /api/readings` (ADR 0033). */
+export interface ExternalSource {
+  id: number
+  name: string
+  /** SHA-256 of its token, hex: the token is shown once and never stored. */
+  tokenHash: string
+  createdAt: string
+  /** Set when its token stopped working; the row stays, as the record of where its readings came from. */
+  revokedAt: string | null
+  lastPostAt: string | null
+  /** The quantities it owns: the first source to post one has it until that source is revoked. */
+  sensors: SensorId[]
+  /** What it says it is, and how often it reads (s); null until it says. */
+  model: string | null
+  intervalS: number | null
+  /** When it says each probe was last calibrated. */
+  calibrated: Partial<Record<SensorId, string>>
+}
+
 /** One sample of the SD card's sectors-written counter; `bytes` were written since the previous sample. */
 export interface FlashSample { ts: string, sectors: number, bytes: number }
 
@@ -472,12 +491,30 @@ export interface Store {
     /** Held in memory until the next `flush` (ADR-0021); `range` sees it straight away. */
     add(points: TelemetryPoint[]): void
     range(sensor: SensorId, fromTs: string, toTs: string, maxPoints?: number): TelemetryPoint[]
-    /** Writes held rows in one transaction. A failed write keeps them for the next try. */
-    flush(): void
+    /**
+     * Adds the points no row already has for the same sensor and time, and says how many that was:
+     * a batch an external source sends twice (ADR 0033) is stored once. Held like `add`.
+     */
+    addOnce(points: TelemetryPoint[]): number
+    /** Writes held rows in one transaction. A failed write keeps them for the next try, and answers false: they are in memory only. */
+    flush(): boolean
     /** Keeps each sensor's first row of each `bucketMin` in [fromTs, toTs), in one transaction, and says how many went. */
     thin(sensors: readonly SensorId[], fromTs: string, toTs: string, bucketMin: number): number
     /** The first stored row's time, which is where thinning starts. */
     oldestTs(): string | null
+  }
+  externalSources: {
+    /** Oldest first, revoked ones too. */
+    list(): ExternalSource[]
+    get(id: number): ExternalSource | null
+    add(s: { name: string, tokenHash: string }, ts: string): ExternalSource
+    /** Null when there is no such source. */
+    update(id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated'>>): ExternalSource | null
+    /**
+     * The source posted at `ts`. `list` and `get` show it straight away; it reaches the card with the
+     * row's next change, or once the stored time is `LAST_POST_WRITE_MS` behind (ADR-0021).
+     */
+    posted(id: number, ts: string): void
   }
   counters: {
     add(key: string, delta: number, ts: string): number
@@ -591,6 +628,9 @@ export interface Store {
 
 export interface Automation extends AutomationRule { createdAt: string, updatedAt: string }
 export interface AutomationRun { id: number, automationId: number, firedAt: string, outcome: RunOutcome, detail: unknown }
+
+/** How far a source's stored last post may trail the real one: a post a minute must not be a card write a minute. */
+export const LAST_POST_WRITE_MS = 15 * 60_000
 
 export const DEFAULT_SETTINGS: Omit<DeviceSettings, 'updatedAt'> = {
   unitName: 'Gardyn',

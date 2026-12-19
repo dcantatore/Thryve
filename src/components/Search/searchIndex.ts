@@ -45,7 +45,7 @@ const PAGES: Record<string, { description: string, keywords: string }> = {
   '/analysis': { description: 'Growth per pod from the photos, analysers and dataset export', keywords: 'analysis vision green growth dataset export analyser analyzer' },
   '/alerts': { description: 'Faults and reminders, and acknowledging them', keywords: 'alerts faults warnings reminders acknowledge latch' },
   '/status': { description: 'Whether each part of the unit is running: daemon, sensors, outputs, cameras and services', keywords: 'status health checks system daemon services uptime ok down stalled bridge mqtt' },
-  '/sensors': { description: 'Every sensor, adding probes and calibration', keywords: 'sensors probes ph ec temperature calibrate i2c ezo' },
+  '/sensors': { description: 'Every sensor, adding probes, calibration and external sources that post readings', keywords: 'sensors probes ph ec temperature calibrate i2c ezo external source token post readings esphome device' },
   '/settings': { description: 'The unit, calibration, integrations and backups', keywords: 'settings preferences configuration options' },
 }
 

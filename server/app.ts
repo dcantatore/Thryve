@@ -10,6 +10,8 @@ import { cors } from 'hono/cors'
 import { datasetEntries, datasetName, resolveWindow } from '../src/datasets/export'
 import { tarStream } from '../src/datasets/tar'
 import { RestoreRefused } from '../src/backup/restore'
+import { ingestReadings, MAX_BODY_BYTES, MAX_READINGS, ReadingsBatch } from '../src/hardware/readings'
+import { hashToken } from '../src/hardware/sourceTokens'
 import type { Context } from '../src/server/context'
 import { appRouter } from '../src/server/routers/app'
 import { IngestBatch, IngestRefused, ingestResults } from '../src/vision/ingest'
@@ -33,6 +35,25 @@ export interface CreateAppOptions {
 export function staticCacheControl(path: string, contentType: string | null): string {
   if (contentType?.startsWith('text/html')) return 'no-cache'
   return path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=86400'
+}
+
+/** A request's body as text, or null once it runs past `max` bytes: the rest is never read. */
+export async function textUpTo(req: Request, max: number): Promise<string | null> {
+  const reader = req.body?.getReader()
+  if (!reader) return ''
+  const decoder = new TextDecoder()
+  let text = ''
+  let bytes = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    bytes += value.byteLength
+    if (bytes > max) {
+      await reader.cancel()
+      return null
+    }
+    text += decoder.decode(value, { stream: true })
+  }
 }
 
 /**
@@ -82,6 +103,37 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
       if (e instanceof ModelRefused) return c.json({ error: e.message }, e.status)
       throw e
     }
+  })
+
+  // Readings from external sources (ADR 0033): each source's own token, so this too sits before the API-key guard.
+  app.post('/api/readings', async (c) => {
+    const given = c.req.header('authorization')?.replace(/^Bearer\s+/i, '')
+    const hash = given ? await hashToken(given) : ''
+    const source = ctx.store.externalSources.list().find(s => timingSafeEqual(s.tokenHash, hash))
+    if (!source || source.revokedAt) return c.json({ error: 'unauthorized' }, 401)
+    // Just booted and not set: a clock that may be hours behind would take an old reading as the current one.
+    if (ctx.clockTrusted && !ctx.clockTrusted()) return c.json({ error: 'the unit\'s clock isn\'t set yet; send these again' }, 503)
+    const over = () => c.json({ error: 'batch over 1 MB; post fewer readings per request' }, 413)
+    if (Number(c.req.header('content-length') ?? 0) > MAX_BODY_BYTES) return over()
+    const text = await textUpTo(c.req.raw, MAX_BODY_BYTES)
+    if (text === null) return over()
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    }
+    catch {
+      return c.json({ error: 'invalid batch: the body isn\'t JSON' }, 400)
+    }
+    const parsed = ReadingsBatch.safeParse(json)
+    if (!parsed.success) return c.json({ error: 'invalid batch', issues: parsed.error.issues }, 400)
+    if (parsed.data.readings.length > MAX_READINGS) return c.json({ error: `batch over ${MAX_READINGS} readings; post fewer per request` }, 413)
+    // By its id: the source is read again now the body is in, and it may have been revoked or posted meanwhile.
+    const out = ingestReadings(ctx, source.id, parsed.data)
+    if (out === 'revoked') return c.json({ error: 'unauthorized' }, 401)
+    // A device moves on after a 2xx and never sends these again; after a 5xx it does.
+    if (out === 'unstored') return c.json({ error: 'the unit couldn\'t store these readings; send them again' }, 503)
+    if (out === 'ahead') return c.json({ error: 'the unit\'s clock hasn\'t been set by a time server and some of these readings are ahead of it; send them again' }, 503)
+    return c.json(out)
   })
 
   app.use('/api/*', cors({ origin: origin => origin ?? '*' }))

@@ -9,6 +9,7 @@ import { datasetsRouter } from './datasets'
 import { modelsRouter } from './models'
 import { devicesRouter } from './devices'
 import { eventsRouter } from './events'
+import { externalSourcesRouter } from './externalSources'
 import { growRouter } from './grow'
 import { homekitRouter } from './homekit'
 import { networkRouter } from './network'
@@ -33,6 +34,7 @@ export const appRouter = router({
   network: networkRouter,
   sensors: sensorsRouter,
   devices: devicesRouter,
+  externalSources: externalSourcesRouter,
   telemetry: telemetryRouter,
   light: lightRouter,
   pump: pumpRouter,

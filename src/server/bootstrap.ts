@@ -76,6 +76,8 @@ export interface CoreOptions {
   host?: Context['host']
   /** False while the clock can't be believed yet (no RTC, NTP hasn't answered); node hosts only. */
   clockTrusted?: () => boolean
+  /** False while no time server has set the clock since boot, however long ago that was; node hosts only. */
+  clockSynced?: () => boolean
   /** HomeKit (ADR 0023); node hosts only. Attached to the context here, unpublished on stop. */
   homekit?: HomeKitControl & { attach(ctx: Context): void, shutdown(): Promise<void> }
   /** What notifications are sent with; tests pass a fake. */
@@ -113,7 +115,7 @@ export function createCore(o: CoreOptions): Core {
   const flash = new FlashMeter({ store: o.store, source: o.flashSource ?? null, disk: o.disk, now: o.now })
   const podCodes = new PodCodeService({ store: o.store, captures, reader: o.codeReader ?? null, log: m => console.warn(m), onRead: () => events.emit({ kind: 'mutation', path: 'podCodes' }) })
   const notifier = new Notifier({ store: o.store, events, now: o.now, fetch: o.notifyFetch, log: m => console.warn(m), lightSource: () => light.status().source })
-  const ctx: Context = { hal: o.hal, events, store: o.store, captures, analysis, podCodes, mirror: o.mirror, backup: o.backup, restore: o.restore, update: o.update, bootLog: o.bootLog, homekit: o.homekit, models: o.models, podvision: o.podvision, bridge: o.bridge, flash, notifier, database: o.database, logging: o.logging, wifi, light, autopilot, version: o.version, host: o.host, now: o.now, clockTrusted: o.clockTrusted }
+  const ctx: Context = { hal: o.hal, events, store: o.store, captures, analysis, podCodes, mirror: o.mirror, backup: o.backup, restore: o.restore, update: o.update, bootLog: o.bootLog, homekit: o.homekit, models: o.models, podvision: o.podvision, bridge: o.bridge, flash, notifier, database: o.database, logging: o.logging, wifi, light, autopilot, version: o.version, host: o.host, now: o.now, clockTrusted: o.clockTrusted, clockSynced: o.clockSynced }
   o.homekit?.attach(ctx)
   const recorder = new Recorder({ store: o.store, events, now: o.now })
   const retention = new TelemetryRetention({ store: o.store, now: o.now })

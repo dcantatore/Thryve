@@ -31,6 +31,8 @@ const TOUCHES = new Map<string, readonly Area[]>([
   // A custom fruiting crop can pick the grow protocol's track.
   ['catalog', ['planner', 'protocol']],
   ['devices', ['devices', 'sensors', 'system']],
+  // Sources that post readings (ADR 0033): a revoked one takes its sensors with it.
+  ['externalSources', ['externalSources', 'sensors']],
   ['grow', ['grow', 'planner', 'vision', 'alerts', 'protocol']],
   ['homekit', ['homekit', 'system']],
   // Pod labels for training: the Analysis tagger and the export's counts.

@@ -12,6 +12,7 @@ import { hasWebGL } from '@/src/components/Grow/TowerView'
 import { formatReading, hexAddr, SENSOR_META, type SensorMeta } from '@/src/lib/sensorMeta'
 import { trpc } from '@/src/utils/trpc'
 import { CalibrationWizard } from './CalibrationWizard'
+import { ExternalSources } from './ExternalSources'
 
 type Hours = '6' | '24' | '168'
 const RANGES: Array<{ value: Hours, label: string }> = [{ value: '6', label: '6h' }, { value: '24', label: '24h' }, { value: '168', label: '7d' }]
@@ -35,10 +36,12 @@ const ORDER = Object.keys(SENSOR_META) as SensorId[]
 const round = (v: number) => Math.round(v * 10) / 10
 const LABEL = 'font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-fg-3'
 
-/** The unit's sensor hardware: what is fitted, its status, and adding/calibrating/removing probes. */
+/** The unit's sensor hardware: what is fitted, its status, and adding/calibrating/removing probes; and the devices off the unit that post readings to it. */
 export function SensorsPage() {
   const devices = trpc.devices.list.useQuery()
   const latest = trpc.sensors.latest.useQuery()
+  // A post changes nothing clients are told of but its time, so that is asked for now and then.
+  const external = trpc.externalSources.list.useQuery(undefined, { refetchInterval: 30_000 })
   const [hours, setHours] = useState<Hours>('24')
   const [adding, setAdding] = useState(false)
   const [calibrating, setCalibrating] = useState<DeviceEntry | null>(null)
@@ -49,8 +52,11 @@ export function SensorsPage() {
   const sensors = inv?.sensors ?? []
   const kindOf = (d: DeviceEntry) => inv?.addable.find(k => k.kind === d.kind)
   // Every quantity a working sensor reports, in contract order, as a tile.
-  const live = ORDER.filter(id => sensors.some(d => d.status === 'ready' && d.ids.includes(id)))
   const sourceOf = (id: SensorId) => sensors.find(d => d.status === 'ready' && d.ids.includes(id))
+  // A quantity an external source posts (ADR 0033) is here only while its reading is fresh, and the unit's own probe wins it.
+  const postedBy = (id: SensorId) => (inv && !sourceOf(id) && latest.data?.[id] ? external.data?.find(s => !s.revokedAt && s.sensors.includes(id)) : undefined)
+  const live = ORDER.filter(id => sourceOf(id) || postedBy(id))
+  const posted = Object.fromEntries(live.filter(postedBy).map(id => [id, latest.data?.[id]]))
   const absent = sensors.filter(d => d.status === 'absent').length
 
   return (
@@ -77,7 +83,7 @@ export function SensorsPage() {
           <section key={group} className="flex flex-col gap-2.5">
             <h2 className={LABEL}>{label}</h2>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
-              {ids.map(id => <SensorTile key={id} sensor={id} part={partOf(sourceOf(id)?.kind ?? '')} latest={latest.data?.[id]} hours={Number(hours)} spark={!ridges} />)}
+              {ids.map(id => <SensorTile key={id} sensor={id} part={postedBy(id) ? `from ${postedBy(id)?.name}` : partOf(sourceOf(id)?.kind ?? '')} latest={latest.data?.[id]} hours={Number(hours)} spark={!ridges} />)}
             </div>
           </section>
         )
@@ -102,6 +108,8 @@ export function SensorsPage() {
             )}
         <p className="text-xs leading-normal text-fg-3 text-pretty">Built-in sensors come from the unit&apos;s hal.toml. Probes you add go live straight away and survive restarts. Wire the probe first: it has to answer on the I²C bus.</p>
       </section>
+
+      <ExternalSources sources={external.data} current={posted} error={external.error?.message} />
 
       {adding && inv && <AddSensorModal kinds={inv.addable} onClose={() => setAdding(false)} />}
       {calibrating && kindOf(calibrating) && <CalibrationWizard device={calibrating} kind={kindOf(calibrating) as DeviceKindInfo} onClose={() => setCalibrating(null)} />}
@@ -169,7 +177,7 @@ function SensorTile({ sensor, part, latest, hours, spark = true }: { sensor: Sen
     <div className="flex min-w-0 flex-col gap-2.5 rounded-[14px] border border-line bg-surface p-4">
       <div className="flex items-baseline gap-2">
         <span className="min-w-0 flex-1 truncate text-[13px] text-fg-2">{title}</span>
-        <span className="font-mono text-[10px] text-fg-3">{part}</span>
+        <span className="max-w-[60%] truncate font-mono text-[10px] text-fg-3" title={part}>{part}</span>
       </div>
       <span className="font-mono text-[26px] font-medium leading-tight" data-testid={`trend-${sensor}-value`}>{formatReading(latest)}</span>
       {!spark

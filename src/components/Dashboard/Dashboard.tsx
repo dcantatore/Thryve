@@ -2,7 +2,7 @@ import { Droplets, Sun, Thermometer, Waves, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { TowerHome } from './TowerHome'
 import { CareSummary } from '@/src/components/Care/CareSummary'
-import { ReadingAge } from '@/src/components/Sensors/ReadingAge'
+import { ReadingAge, useStaleAfter } from '@/src/components/Sensors/ReadingAge'
 import { Card, CardHeader, GrowBackdrop, InlineError, Metric, SectionLabel, StatusDot } from '@/src/components/ds/core'
 import { Slider } from '@/src/components/ds/forms'
 import type { Reading, SensorId } from '@/src/hardware/contract'
@@ -41,6 +41,7 @@ export function CardsHome() {
   const p = pumpState.data
   const active = (alerts.data ?? []).filter(a => a.active)
   const quality = (system.data?.system?.caps.sensors ?? []).filter(id => SENSOR_META[id].group === 'water-quality')
+  const staleAfter = useStaleAfter()
 
   return (
     <div className="mx-auto flex max-w-[960px] flex-col gap-4">
@@ -96,7 +97,7 @@ export function CardsHome() {
         <>
           <SectionLabel>Water quality</SectionLabel>
           <div className="grid grid-cols-2 gap-3 min-[600px]:grid-cols-3">
-            {quality.map(id => <Metric key={id} label={SENSOR_META[id].label} value={formatReading(s[id])} icon={SENSOR_META[id].icon} note={<ReadingAge readings={[s[id]]} />} />)}
+            {quality.map(id => <Metric key={id} label={SENSOR_META[id].label} value={formatReading(s[id])} icon={SENSOR_META[id].icon} note={<ReadingAge readings={[s[id]]} staleAfterMs={staleAfter(id)} />} />)}
           </div>
         </>
       )}

@@ -55,6 +55,8 @@ describe('touchedBy', () => {
   })
 
   it('reaches what each path changes beyond its own router', () => {
+    // Revoking an external source takes its readings out of the sensors.
+    expect(touchedBy(mutation('externalSources'))).toEqual(['externalSources', 'sensors'])
     // Acknowledging a pump fault re-enables the pump, and Status reads alerts in its checks.
     expect(touchedBy(mutation('alerts'))).toEqual(expect.arrayContaining(['alerts', 'pump', 'light', 'system']))
     // Harvest outlook is computed from pods, analyses and plant profiles.

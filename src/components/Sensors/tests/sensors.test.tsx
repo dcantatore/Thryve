@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceEntry, DeviceInventory, DeviceKindInfo } from '@/src/hardware/contract'
 import { formatReading, hexAddr } from '@/src/lib/sensorMeta'
 import { CalibrationWizard } from '../CalibrationWizard'
+import type { Source } from '../ExternalSources'
 import { ridgeTicks, SensorsPage, sparkPoints } from '../SensorsPage'
 import type * as Chart3DModule from '@/src/components/charts/viz3d/Chart3D'
 
@@ -12,7 +13,11 @@ import type * as Chart3DModule from '@/src/components/charts/viz3d/Chart3D'
 // Hoisted because vi.mock's factory runs before the rest of this module.
 const { q, mutations, mutationError, invalidate, useMutation, history } = vi.hoisted(() => {
   const history = { calls: [] as unknown[], data: [{ ts: '2026-10-31T10:00:00Z', value: 21 }, { ts: '2026-10-31T11:00:00Z', value: 23 }] as Array<{ ts: string, value: number }>, error: null as Error | null }
-  const q = { devices: { data: undefined as DeviceInventory | undefined }, latest: { data: undefined as Record<string, { value: number, unit: string }> | undefined } }
+  const q = {
+    devices: { data: undefined as DeviceInventory | undefined },
+    latest: { data: undefined as Record<string, { value: number, unit: string }> | undefined },
+    external: { data: undefined as Source[] | undefined, error: null as Error | null, calls: [] as unknown[] },
+  }
   const mutations = { addSensor: vi.fn(), removeSensor: vi.fn(), calibrate: vi.fn() }
   const mutationError = { current: null as Error | null }
   const invalidate = vi.fn()
@@ -53,7 +58,17 @@ vi.mock('@/src/utils/trpc', () => ({
       history.calls.push(input)
       return { data: history.data, error: history.error, dataUpdatedAt: Date.parse('2026-10-31T12:00:00Z'), refetch: vi.fn() }
     }),
-    useUtils: () => ({ devices: { invalidate }, system: { invalidate }, sensors: { invalidate } }),
+    useUtils: () => ({ devices: { invalidate }, system: { invalidate }, sensors: { invalidate }, externalSources: { invalidate } }),
+    system: { healthcheck: { useQuery: () => ({ data: undefined, dataUpdatedAt: 0 }) } },
+    externalSources: {
+      list: { useQuery: (...args: unknown[]) => {
+        q.external.calls.push(args)
+        return q.external
+      } },
+      create: { useMutation: useMutation('addSensor') },
+      rename: { useMutation: useMutation('addSensor') },
+      revoke: { useMutation: useMutation('addSensor') },
+    },
     devices: { list: { useQuery: () => q.devices }, addSensor: { useMutation: useMutation('addSensor') }, removeSensor: { useMutation: useMutation('removeSensor') } },
     sensors: { latest: { useQuery: () => q.latest }, calibrate: { useMutation: useMutation('calibrate') } },
     telemetry: { history: { useQuery: (input: unknown) => {
@@ -78,11 +93,13 @@ const ph: DeviceKindInfo = {
 const ec: DeviceKindInfo = { ...ph, kind: 'ezo_ec', label: 'EC probe (Atlas EZO)', ids: ['ec'], defaultAddr: 0x64, calibration: [{ point: 'dry', label: 'Dry', instruction: 'Dry the probe.', defaultValue: null, optional: false }] }
 const builtIn: DeviceEntry = { kind: 'dht20', label: 'Air temperature + humidity (DHT20)', addr: 0x38, ids: ['air_temp', 'humidity'], source: 'config', status: 'ready', detail: '' }
 const added: DeviceEntry = { kind: 'ezo_ph', label: 'pH probe (Atlas EZO)', addr: 0x63, ids: ['ph'], source: 'user', status: 'ready', detail: '' }
+const source: Source = { id: 1, name: 'Tank box', createdAt: '2026-10-30T09:00:00Z', revokedAt: null, lastPostAt: '2026-10-31T11:59:00Z', sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {} }
 const absent: DeviceEntry = { ...builtIn, kind: 'ina219', label: 'Pump power monitor (INA219)', addr: 0x40, ids: ['pump_v'], status: 'absent', detail: 'no device at 0x40' }
 
 beforeEach(() => {
   q.devices.data = { sensors: [builtIn, added, absent], addable: [ph, ec] }
   q.latest.data = { ph: { value: 6.1, unit: 'pH' }, air_temp: { value: 22.5, unit: '°C' } }
+  q.external = { data: [], error: null, calls: [] }
   mutationError.current = null
   for (const m of Object.values(mutations)) m.mockReset()
   invalidate.mockReset()
@@ -193,6 +210,43 @@ describe('SensorsPage', () => {
     fireEvent.click(screen.getAllByText('Remove').at(-1) as HTMLElement)
     expect(mutations.removeSensor).toHaveBeenCalledWith({ kind: 'ezo_ph', addr: 0x63 })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows a quantity an external source posts as a tile that says where it comes from', () => {
+    q.external.data = [
+      { ...source, id: 1, name: 'Tank box', sensors: ['ec', 'water_temp'] },
+      // The unit's own pH probe wins over a source that says it has pH.
+      { ...source, id: 2, name: 'Other box', sensors: ['ph'] },
+      { ...source, id: 3, name: 'Old box', sensors: ['ec'], revokedAt: '2026-10-30T10:00:00Z' },
+    ]
+    q.latest.data = { ...q.latest.data, ec: { value: 1.42, unit: 'mS/cm' } }
+    render(<SensorsPage />)
+    // EC is fresh, so it is a tile; the water temperature has gone stale and left.
+    expect(screen.getByText('3 devices · 4 readings · 1 not found')).toBeTruthy()
+    expect(screen.getByText('from Tank box')).toBeTruthy()
+    expect(screen.getByTestId('trend-ec-value').textContent).toBe('1.42 mS/cm')
+    expect(screen.queryByText('Water temperature')).toBeNull()
+    expect(screen.queryByText('from Other box')).toBeNull()
+    expect(screen.getByText('EZO-PH')).toBeTruthy()
+    // The source's row carries the reading, and nothing offers to calibrate it here.
+    expect(within(screen.getByTestId('source-1')).getByText('EC 1.42 mS/cm · Water temp')).toBeTruthy()
+    expect(within(screen.getByTestId('source-2')).getByText('pH')).toBeTruthy()
+    expect(screen.getAllByText('Calibrate')).toHaveLength(1)
+    // Its last post changes without an event, so the list is asked for again now and then.
+    expect(q.external.calls.at(-1)).toEqual([undefined, { refetchInterval: 30_000 }])
+  })
+
+  it('holds external tiles back until the unit\'s own devices are known', () => {
+    q.devices.data = undefined
+    q.external.data = [{ ...source, sensors: ['ph'] }]
+    render(<SensorsPage />)
+    expect(screen.queryByText('from Tank box')).toBeNull()
+  })
+
+  it('says when the external sources can\'t be loaded', () => {
+    q.external = { data: undefined, error: new Error('fetch failed'), calls: [] }
+    render(<SensorsPage />)
+    expect(screen.getByText('Couldn\'t load the external sources: fetch failed')).toBeTruthy()
   })
 
   it('opens the calibration wizard for an added probe', () => {
