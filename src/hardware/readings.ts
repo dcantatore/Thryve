@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { EventBus } from '../lib/eventBus'
 import type { Store, TelemetryPoint } from '../store/types'
 import { FULL_RESOLUTION_DAYS } from '../telemetry/retention'
+import { remoteHost } from './boost'
 import { Reading } from './contract'
 import { freshForMs } from './external'
 import type { HalClient } from './types'
@@ -64,6 +65,8 @@ export const ReadingsBatch = z.object({
     model: z.string().max(120).optional(),
     /** How often the device reads (s): a reading is current for three of these, at most 15 minutes. */
     interval_s: z.number().optional(),
+    /** The port the device takes `POST /api/boost` on, to be told when the pump runs (ADR 0035). Left out, it isn't told. */
+    boost_port: z.number().int().min(1).max(65535).optional(),
   }).optional(),
   readings: z.array(z.unknown()),
   /** When each probe was last calibrated. */
@@ -131,8 +134,12 @@ export interface IngestDeps {
  * The source is read here and written back with nothing awaited in between:
  * two posts from one source, bodies in flight together, each add to what the
  * other came to own.
+ *
+ * `from` is the address the batch came from: with `source.boost_port` it is
+ * where the source is told of pump runs (ADR 0035), and each batch says so
+ * again or stops it.
  */
-export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch): ReadingsOutcome | 'revoked' | 'unstored' | 'ahead' {
+export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsBatch, from?: string | null): ReadingsOutcome | 'revoked' | 'unstored' | 'ahead' {
   const source = d.store.externalSources.get(sourceId)
   if (!source || source.revokedAt) return 'revoked'
   const now = d.now?.() ?? new Date()
@@ -170,8 +177,11 @@ export function ingestReadings(d: IngestDeps, sourceId: number, batch: ReadingsB
   const intervalS = batch.source?.interval_s !== undefined && batch.source.interval_s > 0 ? batch.source.interval_s : source.intervalS
   const model = batch.source?.model ?? source.model
   const calibrated = { ...source.calibrated, ...batch.calibrated }
+  const boostPort = batch.source?.boost_port ?? null
+  const boostAddress = boostPort === null ? null : remoteHost(from)
   const changed = sensors.length !== source.sensors.length || intervalS !== source.intervalS || model !== source.model || JSON.stringify(calibrated) !== JSON.stringify(source.calibrated)
-  if (changed) d.store.externalSources.update(source.id, { sensors, intervalS, model, calibrated })
+    || boostPort !== source.boostPort || boostAddress !== source.boostAddress
+  if (changed) d.store.externalSources.update(source.id, { sensors, intervalS, model, calibrated, boostPort, boostAddress })
   d.store.externalSources.posted(source.id, now.toISOString())
 
   // Only the newest of each quantity can be current; the rest of a backlog is history.

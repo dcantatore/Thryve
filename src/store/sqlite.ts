@@ -383,7 +383,7 @@ export class SqliteStore implements Store {
     },
     add: (s: { name: string, tokenHash: string }, ts: string): ExternalSource =>
       this.rowToSource(this.db.insert(t.externalSources).values({ ...s, createdAt: ts }).returning().get()),
-    update: (id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated'>>): ExternalSource | null => {
+    update: (id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated' | 'boostPort' | 'boostAddress'>>): ExternalSource | null => {
       const { sensors, calibrated, ...rest } = patch
       const held = this.heldPosts.get(id)
       const r = this.db.update(t.externalSources).set({ ...rest, ...(sensors && { sensors: JSON.stringify(sensors) }), ...(calibrated && { calibrated: JSON.stringify(calibrated) }), ...(held && { lastPostAt: held }) })

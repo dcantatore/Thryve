@@ -14,6 +14,7 @@ import type { MirroredSink } from '../camera/mirrorSink'
 import { LightArbiter } from '../control/light'
 import type { DatabaseInspector } from '../db/inspect'
 import { GrowEngine } from '../grow/grow'
+import { PumpBoost } from '../hardware/boost'
 import type { HalClient } from '../hardware/types'
 import type { HomeKitControl } from '../homekit/types'
 import { createEventBus, type EventBus } from '../lib/eventBus'
@@ -80,7 +81,7 @@ export interface CoreOptions {
   clockSynced?: () => boolean
   /** HomeKit (ADR 0023); node hosts only. Attached to the context here, unpublished on stop. */
   homekit?: HomeKitControl & { attach(ctx: Context): void, shutdown(): Promise<void> }
-  /** What notifications are sent with; tests pass a fake. */
+  /** What notifications and pump-run hints (ADR 0035) are sent with; tests pass a fake. */
   notifyFetch?: typeof fetch
 }
 
@@ -115,7 +116,8 @@ export function createCore(o: CoreOptions): Core {
   const flash = new FlashMeter({ store: o.store, source: o.flashSource ?? null, disk: o.disk, now: o.now })
   const podCodes = new PodCodeService({ store: o.store, captures, reader: o.codeReader ?? null, log: m => console.warn(m), onRead: () => events.emit({ kind: 'mutation', path: 'podCodes' }) })
   const notifier = new Notifier({ store: o.store, events, now: o.now, fetch: o.notifyFetch, log: m => console.warn(m), lightSource: () => light.status().source })
-  const ctx: Context = { hal: o.hal, events, store: o.store, captures, analysis, podCodes, mirror: o.mirror, backup: o.backup, restore: o.restore, update: o.update, bootLog: o.bootLog, homekit: o.homekit, models: o.models, podvision: o.podvision, bridge: o.bridge, flash, notifier, database: o.database, logging: o.logging, wifi, light, autopilot, version: o.version, host: o.host, now: o.now, clockTrusted: o.clockTrusted, clockSynced: o.clockSynced }
+  const boost = new PumpBoost({ store: o.store, events, now: o.now, fetch: o.notifyFetch, log: m => console.warn(m) })
+  const ctx: Context = { hal: o.hal, events, store: o.store, captures, analysis, podCodes, mirror: o.mirror, backup: o.backup, restore: o.restore, update: o.update, bootLog: o.bootLog, homekit: o.homekit, models: o.models, podvision: o.podvision, bridge: o.bridge, flash, notifier, boost, database: o.database, logging: o.logging, wifi, light, autopilot, version: o.version, host: o.host, now: o.now, clockTrusted: o.clockTrusted, clockSynced: o.clockSynced }
   o.homekit?.attach(ctx)
   const recorder = new Recorder({ store: o.store, events, now: o.now })
   const retention = new TelemetryRetention({ store: o.store, now: o.now })
@@ -126,6 +128,7 @@ export function createCore(o: CoreOptions): Core {
   let growTimer: ReturnType<typeof setInterval> | null = null
   if (o.startServices) {
     notifier.start()
+    boost.start()
     recorder.start()
     retention.start()
     scheduler.start()
@@ -161,6 +164,7 @@ export function createCore(o: CoreOptions): Core {
       flash.stop()
       o.backup?.stop()
       notifier.stop()
+      boost.stop()
       await analysis.idle()
       await retention.stop()
       recorder.stop()

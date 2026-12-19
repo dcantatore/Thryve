@@ -460,7 +460,7 @@ for (const [name, make] of impls) {
       store = make()
       expect(store.externalSources.list()).toEqual([])
       const box = store.externalSources.add({ name: 'pH box', tokenHash: 'aa' }, '2026-12-17T10:00:00.000Z')
-      expect(box).toEqual({ id: box.id, name: 'pH box', tokenHash: 'aa', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, calibrated: {} })
+      expect(box).toEqual({ id: box.id, name: 'pH box', tokenHash: 'aa', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, calibrated: {}, boostPort: null, boostAddress: null })
       const esp = store.externalSources.add({ name: 'ESPHome', tokenHash: 'bb' }, '2026-12-17T11:00:00.000Z')
       expect(store.externalSources.list().map(s => s.name)).toEqual(['pH box', 'ESPHome'])
       expect(store.externalSources.get(esp.id)?.tokenHash).toBe('bb')
@@ -470,6 +470,8 @@ for (const [name, make] of impls) {
       const patched = store.externalSources.update(box.id, { sensors: ['ph', 'ec'], model: 'seedypod-sensors 0.1.0', intervalS: 60, calibrated: { ph: '2026-12-15T09:00:00.000Z' } })
       expect(patched).toMatchObject({ name: 'pH box', sensors: ['ph', 'ec'], model: 'seedypod-sensors 0.1.0', intervalS: 60, calibrated: { ph: '2026-12-15T09:00:00.000Z' }, revokedAt: null })
       expect(store.externalSources.update(box.id, { name: 'Tank box' })).toMatchObject({ name: 'Tank box', sensors: ['ph', 'ec'], intervalS: 60 })
+      expect(store.externalSources.update(box.id, { boostPort: 80, boostAddress: '192.168.2.19' })).toMatchObject({ name: 'Tank box', boostPort: 80, boostAddress: '192.168.2.19' })
+      expect(store.externalSources.update(box.id, { boostPort: null, boostAddress: null })).toMatchObject({ boostPort: null, boostAddress: null, intervalS: 60 })
       expect(store.externalSources.update(box.id, { revokedAt: '2026-12-18T00:00:00.000Z' })?.revokedAt).toBe('2026-12-18T00:00:00.000Z')
       expect(store.externalSources.get(esp.id)).toMatchObject({ name: 'ESPHome', sensors: [], revokedAt: null })
       // What comes back is a copy: changing it changes nothing stored.

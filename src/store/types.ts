@@ -411,6 +411,10 @@ export interface ExternalSource {
   intervalS: number | null
   /** When it says each probe was last calibrated. */
   calibrated: Partial<Record<SensorId, string>>
+  /** The port it asked to be told of pump runs on (ADR 0035); null while it hasn't asked. */
+  boostPort: number | null
+  /** The address its last batch came from, which is where it is told; null when the server couldn't say. */
+  boostAddress: string | null
 }
 
 /** One sample of the SD card's sectors-written counter; `bytes` were written since the previous sample. */
@@ -533,7 +537,7 @@ export interface Store {
     get(id: number): ExternalSource | null
     add(s: { name: string, tokenHash: string }, ts: string): ExternalSource
     /** Null when there is no such source. */
-    update(id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated'>>): ExternalSource | null
+    update(id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated' | 'boostPort' | 'boostAddress'>>): ExternalSource | null
     /**
      * The source posted at `ts`. `list` and `get` show it straight away; it reaches the card with the
      * row's next change, or once the stored time is `LAST_POST_WRITE_MS` behind (ADR-0021).

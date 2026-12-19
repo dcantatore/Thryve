@@ -116,6 +116,11 @@ function SourceRow({ source: s, current, onRename, onRevoke }: { source: Source,
             {`Calibrated: ${calibrated.map(id => `${SENSOR_META[id].label} ${calibratedOn(s.calibrated[id] as string, now)}`).join(' · ')}`}
           </span>
         )}
+        {s.boost && (
+          <span className="text-xs text-fg-2">
+            {`Told when the pump runs, at ${s.boost.at}${s.boost.problem ? ` · last time it didn't answer: ${s.boost.problem}` : ''}`}
+          </span>
+        )}
       </div>
       {s.sensors.length > 0 && (
         <span className="min-w-[200px] font-mono text-xs text-fg-2">

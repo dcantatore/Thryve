@@ -298,11 +298,11 @@ export class MemoryStore implements Store {
       return r ? clone(r) : null
     },
     add: (s: { name: string, tokenHash: string }, ts: string): ExternalSource => {
-      const row: ExternalSource = { id: this.sourceRows.length + 1, ...s, createdAt: ts, revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, calibrated: {} }
+      const row: ExternalSource = { id: this.sourceRows.length + 1, ...s, createdAt: ts, revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, calibrated: {}, boostPort: null, boostAddress: null }
       this.sourceRows.push(row)
       return clone(row)
     },
-    update: (id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated'>>): ExternalSource | null => {
+    update: (id: number, patch: Partial<Pick<ExternalSource, 'name' | 'revokedAt' | 'sensors' | 'model' | 'intervalS' | 'calibrated' | 'boostPort' | 'boostAddress'>>): ExternalSource | null => {
       const r = this.sourceRows.find(s => s.id === id)
       if (!r) return null
       Object.assign(r, clone(patch))

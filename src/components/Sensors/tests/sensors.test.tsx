@@ -100,7 +100,7 @@ const ph: DeviceKindInfo = {
 const ec: DeviceKindInfo = { ...ph, kind: 'ezo_ec', label: 'EC probe (Atlas EZO)', ids: ['ec'], defaultAddr: 0x64, calibration: [{ point: 'dry', label: 'Dry', instruction: 'Dry the probe.', defaultValue: null, optional: false }] }
 const builtIn: DeviceEntry = { kind: 'dht20', label: 'Air temperature + humidity (DHT20)', addr: 0x38, ids: ['air_temp', 'humidity'], source: 'config', status: 'ready', detail: '' }
 const added: DeviceEntry = { kind: 'ezo_ph', label: 'pH probe (Atlas EZO)', addr: 0x63, ids: ['ph'], source: 'user', status: 'ready', detail: '' }
-const source: Source = { id: 1, name: 'Tank box', createdAt: '2026-10-30T09:00:00Z', revokedAt: null, lastPostAt: '2026-10-31T11:59:00Z', sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {} }
+const source: Source = { id: 1, name: 'Tank box', createdAt: '2026-10-30T09:00:00Z', revokedAt: null, lastPostAt: '2026-10-31T11:59:00Z', sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {}, boost: null }
 const absent: DeviceEntry = { ...builtIn, kind: 'ina219', label: 'Pump power monitor (INA219)', addr: 0x40, ids: ['pump_v'], status: 'absent', detail: 'no device at 0x40' }
 
 beforeEach(() => {
