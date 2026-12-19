@@ -23,7 +23,7 @@ advice are mixed here:
 
 | How often | What | seedypod helps by |
 |---|---|---|
-| Weekly | Top up the tank. Add nutrients. | Tank level on the dashboard. `water_low` alert. The **Feed** chore and its reminder, counted from the last feed in the tank log (how often: Settings → Grow reminders → Feed). |
+| Weekly | Top up the tank. Add nutrients. | Tank level on the dashboard, a percentage between the Full and Empty distances in Settings → Tank: just after filling, **Set as full** there and Save make it read 100 %. `water_low` alert. The **Feed** chore and its reminder, counted from the last feed in the tank log (how often: Settings → Grow reminders → Feed). |
 | Every 2–4 weeks, or each grow cycle | Drain the tank, wipe out algae and root debris, rinse the pump intake. | `pump_fault` (dry run) if the pump starves. The pump-power tile shows a clogged pump drawing less or more than usual. |
 | Monthly | Recalibrate a pH probe (mid point at least). Check EC against a 1.413 mS/cm standard. | The calibration wizard on the **Sensors** screen ([Adding a probe](SENSORS.md)). |
 | Monthly | Wipe the camera lenses. Check both cameras still frame their pods. | **Analysis → Latest photo** shows what each camera sees. A sudden drop in every pod's green area usually means a dirty or knocked lens, not dying plants. |

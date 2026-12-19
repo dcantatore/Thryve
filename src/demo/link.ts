@@ -7,6 +7,8 @@ import type { TRPCLink } from '@trpc/client'
 import { TRPCClientError } from '@trpc/client'
 import { observable } from '@trpc/server/observable'
 import { SimHal } from '../hardware/sim'
+import { TankHal } from '../hardware/tank'
+import { createEventBus } from '../lib/eventBus'
 import type { Context } from '../server/context'
 import { createCore } from '../server/bootstrap'
 import { MemoryStore } from '../store/memory'
@@ -18,10 +20,11 @@ import { createCallerFactory } from '../server/trpc'
 let ctx: Context | null = null
 function demoContext(): Context {
   if (!ctx) {
-    const hal = new SimHal({ timeScale: 60, tickMs: 1000, seedRun: true })
     const store = new MemoryStore()
+    const events = createEventBus()
+    const hal = new TankHal(new SimHal({ timeScale: 60, tickMs: 1000, seedRun: true }), { tank: () => store.settings.get(), events })
     seedDemo(store, hal)
-    const core = createCore({ hal, store, version: 'demo', startServices: true, captureMinBytes: 1, database: demoDatabase(), flashSource: demoFlashSource })
+    const core = createCore({ hal, store, events, version: 'demo', startServices: true, captureMinBytes: 1, database: demoDatabase(), flashSource: demoFlashSource })
     ctx = core.ctx
   }
   return ctx
