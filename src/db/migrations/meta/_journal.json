@@ -204,6 +204,13 @@
       "when": 1797582881155,
       "tag": "0028_external_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797625666824,
+      "tag": "0029_actuator_events",
+      "breakpoints": true
     }
   ]
 }

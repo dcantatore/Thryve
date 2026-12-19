@@ -14,6 +14,7 @@ import { ingestReadings, MAX_BODY_BYTES, MAX_READINGS, ReadingsBatch } from '../
 import { hashToken } from '../src/hardware/sourceTokens'
 import type { Context } from '../src/server/context'
 import { appRouter } from '../src/server/routers/app'
+import { eventsBetween, parseEventsQuery } from '../src/telemetry/events'
 import { IngestBatch, IngestRefused, ingestResults } from '../src/vision/ingest'
 import { MAX_MODEL_BYTES, ModelRefused } from '../src/vision/registry'
 import { podCrop } from '../src/vision/shareCodes'
@@ -134,6 +135,19 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
     if (out === 'unstored') return c.json({ error: 'the unit couldn\'t store these readings; send them again' }, 503)
     if (out === 'ahead') return c.json({ error: 'the unit\'s clock hasn\'t been set by a time server and some of these readings are ahead of it; send them again' }, 503)
     return c.json(out)
+  })
+
+  // When the light was on and the pump ran (ADR 0034), for a device's own charts: read with the token it posts with.
+  app.get('/api/events', async (c) => {
+    const given = c.req.header('authorization')?.replace(/^Bearer\s+/i, '')
+    const hash = given ? await hashToken(given) : ''
+    const source = ctx.store.externalSources.list().find(s => timingSafeEqual(s.tokenHash, hash))
+    if (!source || source.revokedAt) return c.json({ error: 'unauthorized' }, 401)
+    const w = parseEventsQuery({ from: c.req.query('from'), to: c.req.query('to'), kinds: c.req.query('kinds') })
+    if (typeof w === 'string') return c.json({ error: w }, 400)
+    // Just booted and not set: "still going" and the window itself would be measured on a clock that may be hours behind.
+    if (ctx.clockTrusted && !ctx.clockTrusted()) return c.json({ error: 'the unit\'s clock isn\'t set yet; ask again' }, 503)
+    return c.json(await eventsBetween(ctx, w))
   })
 
   app.use('/api/*', cors({ origin: origin => origin ?? '*' }))

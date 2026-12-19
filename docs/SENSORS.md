@@ -1,10 +1,10 @@
 ---
 type: "Guide"
 title: "Adding a probe"
-description: "Fit a pH, EC or water-temperature probe, add it from the Sensors screen, calibrate it, and remove it; or register an external source, a device off the unit that posts those readings to it."
+description: "Fit a pH, EC or water-temperature probe, add it from the Sensors screen, calibrate it, and remove it; or register an external source, a device off the unit that posts those readings to it and can ask it when the light was on and the pump ran."
 status: "draft"
 generated: {"by": "claude/opus-5.5", "at": "2026-10-31T08:30:00+00:00"}
-sources: [{"resource": "/adr/0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "/hardware/hal.md", "title": "hald reference"}, {"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}]
+sources: [{"resource": "/adr/0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "/hardware/hal.md", "title": "hald reference"}, {"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}]
 ---
 
 # Adding a probe
@@ -170,6 +170,76 @@ here.
 - **Nothing on the pump's safety path reads a source.** The pump's guards use
   the unit's own sensors.
 
+### See them against the light and the pump
+
+Once a source has posted pH or EC, **Sensors** shows **Water quality over
+time**: each as a line over the range picked at the top of the screen (6h, 24h
+or 7d), with the hours the light was on shaded behind it, fainter while it was
+dimmed, and each pump run marked along the bottom. pH climbs through the lit
+day and steps when the pump runs; the shading shows which is which.
+
+The shading is what the unit saw the light and pump do, not what the schedule
+said. So:
+
+- **The light's times start when the unit started recording them** (the
+  update that added this chart). Before that the chart is unshaded and says
+  from when the light is on record: an unshaded stretch there doesn't mean
+  the light was off.
+- **A gap in the shading is a gap in what the unit knows.** While the unit was
+  restarting or its hardware daemon was offline, nothing is shaded.
+- **Pump runs from before then** are read from the pump's current, to the
+  minute, back to 90 days.
+
+### Read the light's and pump's times
+
+A device that draws its own charts can ask the unit for the same times, with
+the token it posts with:
+
+```bash
+curl 'http://seedypod.local/api/events?from=2026-12-17T20:00:00Z&to=2026-12-18T20:00:00Z&kinds=light,pump' \
+  -H 'Authorization: Bearer spsrc_…'
+```
+
+```json
+{
+  "from": "2026-12-17T20:00:00.000Z",
+  "to": "2026-12-18T20:00:00.000Z",
+  "kinds": ["light", "pump"],
+  "events": [
+    { "kind": "light", "start": "2026-12-18T14:00:00.000Z", "end": "2026-12-18T19:40:00.000Z", "level": 0.8 },
+    { "kind": "pump", "start": "2026-12-18T15:00:00.000Z", "end": "2026-12-18T15:05:00.000Z" },
+    { "kind": "light", "start": "2026-12-18T19:40:00.000Z", "end": null, "level": 1 }
+  ],
+  "truncated": false
+}
+```
+
+| Field | |
+|---|---|
+| `from`, `to` | Required. RFC 3339 with an offset (`Z` or `+01:00`), `from` before `to`, at most 400 days apart. |
+| `kinds` | Optional, comma-separated: `light`, `pump`. Left out or empty, every kind. A kind the unit doesn't have returns nothing and is left out of `kinds` in the answer. |
+| `events[].start`, `end` | The event's own times, not clipped to the window. `end` is `null` while it is still going. |
+| `events[].level` | The light's brightness, 0 to 1. A brightness change ends one event and starts the next. |
+| `truncated` | `true` when there were more than 2,000 events and the oldest were dropped. |
+
+Every event that overlaps the window is returned, ordered by `start`. Ignore
+kinds you don't know: `dose` and `top-up` are reserved. Over 2,000 events
+(about 7 weeks of a light that ramps at sunrise and sunset), the unit first
+joins each on-period's brightness steps into one event at its mean level, and
+only drops the oldest if that is still too many.
+
+| Status | |
+|---|---|
+| `200` | The events. An empty list is an answer: nothing was on, or nothing is on record yet. |
+| `400` | `from` or `to` is missing or not a time with an offset, `from` isn't before `to`, or the window is over 400 days. |
+| `401` | No token, an unknown one, or a revoked source. |
+| `503` | The unit has just started and its clock isn't set yet. Ask again later. |
+
+The answer is the same record the unit's own chart uses, with the same limits:
+no light events from before the unit began recording them, and an event ends
+where the unit stopped watching. Ask when a chart needs it, not on a timer:
+nothing is pushed.
+
 ### What doesn't show them yet
 
 - **Home Assistant.** The hardware daemon publishes the unit's own sensors to
@@ -188,6 +258,8 @@ probe type, see ADR-0018.
 External sources: `GET /api/external-sources`,
 `POST /api/external-sources {name}` (the only response with the token),
 `PATCH /api/external-sources/{id} {name}`, `DELETE /api/external-sources/{id}`
-(revoke) and `POST /api/readings`, all in `/api/openapi.json`. There is no MCP
-tool for making or revoking one: like adding a probe, it's a person's
-decision. See [ADR 0033](adr/0033-external-readings.md).
+(revoke), `POST /api/readings` and `GET /api/events`, all in
+`/api/openapi.json`. There is no MCP tool for making or revoking one: like
+adding a probe, it's a person's decision. See
+[ADR 0033](adr/0033-external-readings.md) and, for events,
+[ADR 0034](adr/0034-events.md).

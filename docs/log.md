@@ -2,6 +2,8 @@
 
 ## 2026-12-18
 
+- **Creation**: [ADR 0034](adr/0034-events.md), events for charts: `GET /api/events` answers when the light was on and the pump ran, to a source's token; core records what the light and pump were seen to do (`actuator_events`), and Sensors charts a source's pH and EC with those times shaded. [ADR 0021](adr/0021-sd-card-wear-and-recovery.md#amendment-2026-12-18-the-lights-and-pumps-changes) has the new writer's budget.
+- **Update**: [Adding a probe](SENSORS.md#see-them-against-the-light-and-the-pump) covers the Water quality over time chart and the `GET /api/events` request, answer, limits and status codes.
 - **Update**: [Adding a probe](SENSORS.md#external-sources) covers external sources ([ADR 0033](adr/0033-external-readings.md)): when to use one, registering it under **Sensors → External sources**, the `POST /api/readings` request and response, units and limits, freshness and who owns a quantity, calibration staying on the device, and that Home Assistant and Apple Home don't show these readings yet.
 - **Update**: [ADR 0033](adr/0033-external-readings.md) records what review decided: a `503` always means "send the batch again" (clock not set by a time server, or the card refused history), a source is read again once its body is in, converted values are rounded, and a probe on the unit keeps the unit's staleness limit. [Adding a probe](SENSORS.md#external-sources) has the new `503` meaning.
 

@@ -386,6 +386,27 @@ touch the build. It runs as a job after the release job and is never cancelled, 
 `sqlite-armv6`, and `dev-release.yml` leaves the last image in place while the next
 one builds, so `dev-latest`'s image can lag its tarball by one build.
 
+## Amendment 2026-12-18: the light's and pump's changes
+
+[ADR 0034](0034-events.md) adds one writer to the table under "Write less": a
+row in `actuator_events` when the light or the pump turns on or off or changes
+level. It follows the rules above. Rows wait in memory with the telemetry and
+go to the card in the same transaction on the same timer, so a power cut loses
+at most one interval of them too. A brightness ramp is coalesced to a row per
+5 points, not a row per step.
+
+| Writer | WAL a day |
+|---|---|
+| Telemetry rows | 21 MB |
+| Captures, flash samples, everything else | 0.8 MB |
+| Light and pump changes: one level, 3 pump runs | about 0.1 MB |
+| Light and pump changes: sunrise and sunset ramps, 3 pump runs | about 0.4 MB |
+| **Total** | **about 22 MB** |
+
+Measured through the Recorder: three hours with a 45-minute ramp and a pump
+run wrote 43 WAL frames (about 180 KB) more than three quiet hours. The rows
+are kept for good and not thinned: about 1.4 MB a year with their index.
+
 ## Recommended card
 
 INSTALLATION.md recommends a **high-endurance** card, rated for continuous

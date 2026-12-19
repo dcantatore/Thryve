@@ -5,7 +5,7 @@
  * a legend when there's more than one series. Replaces the old
  * stretch-to-fit SVG chart, whose text and strokes scaled with the card.
  */
-import { LineChart, type ChartGuide, type ChartMarker } from '@/src/components/ds/charts'
+import { LineChart, type ChartGuide, type ChartMarker, type ChartSpan } from '@/src/components/ds/charts'
 import { cn } from '@/lib/utils'
 
 export interface Series { name: string, points: { x: number, y: number }[], color?: string, dash?: boolean }
@@ -52,7 +52,7 @@ export function bin(series: Series[], maxBins: number): { xs: number[], data: nu
   return { xs, data }
 }
 
-export function TimeChart({ series, height = 140, yMin, yMax, formatX = String, formatY = v => String(Math.round(v * 10) / 10), fill, guides, markers, maxBins = 120, className, empty = 'No data yet', label }: {
+export function TimeChart({ series, height = 140, yMin, yMax, formatX = String, formatY = v => String(Math.round(v * 10) / 10), fill, guides, markers, spans, maxBins = 120, className, empty = 'No data yet', label }: {
   series: Series[]
   height?: number
   yMin?: number
@@ -64,6 +64,8 @@ export function TimeChart({ series, height = 140, yMin, yMax, formatX = String, 
   guides?: ChartGuide[]
   /** Vertical marks at an x value, e.g. "now". */
   markers?: Array<{ x: number, label: string }>
+  /** Stretches of x shaded behind the lines, e.g. while the light was on; clipped to the chart. */
+  spans?: Array<{ from: number, to: number, className: string }>
   maxBins?: number
   className?: string
   empty?: string
@@ -79,6 +81,7 @@ export function TimeChart({ series, height = 140, yMin, yMax, formatX = String, 
   const x1 = xs.at(-1) ?? 0
   const at = (x: number) => (x1 === x0 ? 0 : ((x - x0) / (x1 - x0)) * (xs.length - 1))
   const chartMarkers: ChartMarker[] = (markers ?? []).filter(m => m.x >= x0 && m.x <= x1).map(m => ({ at: at(m.x), label: m.label }))
+  const chartSpans: ChartSpan[] = (spans ?? []).filter(sp => sp.to > x0 && sp.from < x1).map(sp => ({ from: at(Math.max(x0, sp.from)), to: at(Math.min(x1, sp.to)), className: sp.className }))
   const colored = series.map((s, i) => ({ ...s, color: s.color ?? PALETTE[i % PALETTE.length] as string }))
   const mid = xs[Math.floor((xs.length - 1) / 2)]
   return (
@@ -103,6 +106,7 @@ export function TimeChart({ series, height = 140, yMin, yMax, formatX = String, 
           format={v => formatY(v)}
           guides={[{ value: hi, label: formatY(hi) }, { value: lo, label: formatY(lo) }, ...(guides ?? [])].filter((g, i, all) => all.findIndex(o => o.value === g.value) === i)}
           markers={chartMarkers}
+          spans={chartSpans}
         />
       </div>
       <div className="flex justify-between pl-12 font-mono text-[10px] text-fg-3" aria-hidden>

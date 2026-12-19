@@ -1,5 +1,5 @@
 import type { SensorId } from '../hardware/contract'
-import type { AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
+import type { ActuatorEvent, AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, RecordedActuator, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
 import type { AutomationRule } from '../autopilot/types'
 import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
 
@@ -19,6 +19,7 @@ export class MemoryStore implements Store {
   private readonly savedRows = new Map<string, SavedSchedule>()
   private readonly captureRows: Capture[] = []
   private points: TelemetryPoint[] = []
+  private actuatorRows: ActuatorEvent[] = []
   private readonly counterRows = new Map<string, number>()
   private flashRows: FlashSample[] = []
   private readonly backupRows: BackupRecord[] = []
@@ -271,6 +272,23 @@ export class MemoryStore implements Store {
       return before - this.points.length
     },
     oldestTs: (): string | null => this.points.reduce<string | null>((first, p) => (first === null || p.ts < first ? p.ts : first), null),
+    newestStoredTs: (sensors: readonly SensorId[]): string | null => this.points.reduce<string | null>((last, p) => (sensors.includes(p.sensor) && (last === null || p.ts > last) ? p.ts : last), null),
+    above: (sensor: SensorId, fromTs: string, toTs: string, min: number): string[] =>
+      this.points.filter(p => p.sensor === sensor && p.ts >= fromTs && p.ts < toTs && p.value >= min).map(p => p.ts).sort(),
+  }
+
+  actuatorEvents = {
+    add: (e: ActuatorEvent): void => {
+      this.actuatorRows.push(e)
+    },
+    last: (actuator: RecordedActuator): ActuatorEvent | null => this.actuatorOf(actuator).at(-1) ?? null,
+    firstTs: (actuator: RecordedActuator): string | null => this.actuatorOf(actuator)[0]?.ts ?? null,
+    range: (actuator: RecordedActuator, fromTs: string, toTs: string, limit: number): ActuatorEvent[] => windowed(this.actuatorOf(actuator), fromTs, toTs, limit),
+  }
+
+  /** One actuator's rows by time; rows of one time stay in the order they were added. */
+  private actuatorOf(actuator: RecordedActuator): ActuatorEvent[] {
+    return this.actuatorRows.filter(e => e.actuator === actuator).sort((a, b) => a.ts.localeCompare(b.ts))
   }
 
   externalSources = {
@@ -569,6 +587,14 @@ export function downsample<T>(rows: T[], max: number): T[] {
   const out: T[] = []
   for (let i = 0; i < max; i++) out.push(rows[Math.floor(i * stride)] as T)
   return out
+}
+
+/** `rows` (one actuator's, oldest first) in [fromTs, toTs), the newest `limit` of them, with the row before the window and the row after. */
+export function windowed(rows: ActuatorEvent[], fromTs: string, toTs: string, limit: number): ActuatorEvent[] {
+  const inside = rows.filter(e => e.ts >= fromTs && e.ts < toTs).slice(-limit)
+  const before = rows.findLast(e => e.ts < fromTs)
+  const after = rows.find(e => e.ts >= toTs)
+  return [...(before ? [before] : []), ...inside, ...(after ? [after] : [])]
 }
 
 /** What makes two telemetry points the same reading. */

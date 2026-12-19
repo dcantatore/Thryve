@@ -418,3 +418,16 @@ export const externalSources = sqliteTable('external_sources', {
   /** JSON { [SensorId]: ISO time }: when it says each probe was last calibrated. */
   calibrated: text().notNull().default('{}'),
 })
+
+/**
+ * What the light and the pump were seen to do (ADR 0034): a row when one turns
+ * on or off or changes level, and one with no level where core stopped knowing
+ * (it stopped, or hald went offline). `GET /api/events` builds its intervals from these.
+ */
+export const actuatorEvents = sqliteTable('actuator_events', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  ts: text().notNull(),
+  actuator: text({ enum: ['light', 'pump'] }).notNull(),
+  /** 0–100, 0 when off; null when unknown from here on. */
+  level: real(),
+}, t => [index('actuator_events_actuator_ts').on(t.actuator, t.ts)])

@@ -13,6 +13,7 @@ import { formatReading, hexAddr, SENSOR_META, type SensorMeta } from '@/src/lib/
 import { trpc } from '@/src/utils/trpc'
 import { CalibrationWizard } from './CalibrationWizard'
 import { ExternalSources } from './ExternalSources'
+import { WaterQualityHistory } from './WaterQualityHistory'
 
 type Hours = '6' | '24' | '168'
 const RANGES: Array<{ value: Hours, label: string }> = [{ value: '6', label: '6h' }, { value: '24', label: '24h' }, { value: '168', label: '7d' }]
@@ -34,6 +35,8 @@ const titleOf = (id: SensorId) => TITLE[id] ?? SENSOR_META[id].label
 const partOf = (kind: string) => kind.toUpperCase().replace(/_/g, '-')
 const ORDER = Object.keys(SENSOR_META) as SensorId[]
 const round = (v: number) => Math.round(v * 10) / 10
+/** The quantities an external source's history is charted for, over time with the light and pump behind it (ADR 0034). */
+const CHARTED: SensorId[] = ['ph', 'ec']
 const LABEL = 'font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-fg-3'
 
 /** The unit's sensor hardware: what is fitted, its status, and adding/calibrating/removing probes; and the devices off the unit that post readings to it. */
@@ -58,6 +61,8 @@ export function SensorsPage() {
   const live = ORDER.filter(id => sourceOf(id) || postedBy(id))
   const posted = Object.fromEntries(live.filter(postedBy).map(id => [id, latest.data?.[id]]))
   const absent = sensors.filter(d => d.status === 'absent').length
+  // A source's history outlasts its token and its last reading, so a revoked or quiet one still has its chart.
+  const charted = inv ? CHARTED.filter(id => !sourceOf(id) && external.data?.some(s => s.sensors.includes(id))) : []
 
   return (
     <div className="mx-auto flex max-w-[1100px] flex-col gap-6">
@@ -70,7 +75,7 @@ export function SensorsPage() {
             </p>
           )}
         </div>
-        {live.length > 0 && <SegmentedControl ariaLabel="History range" size="sm" className="font-mono" value={hours} options={RANGES} onChange={setHours} />}
+        {(live.length > 0 || charted.length > 0) && <SegmentedControl ariaLabel="History range" size="sm" className="font-mono" value={hours} options={RANGES} onChange={setHours} />}
         {inv && inv.addable.length > 0 && <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add sensor</Button>}
       </div>
 
@@ -88,6 +93,8 @@ export function SensorsPage() {
           </section>
         )
       })}
+
+      {charted.length > 0 && <WaterQualityHistory ids={charted} hours={Number(hours)} />}
 
       <section className="flex flex-col gap-2.5">
         <h2 className={LABEL}>Devices</h2>
