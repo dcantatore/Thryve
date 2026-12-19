@@ -37,6 +37,8 @@ vi.mock('../YourSchedules', () => ({
     <section id="pump-cycles" data-testid="your-schedules" data-live={live.map(c => c.id).join(',')} data-light={JSON.stringify(light)} data-limits={JSON.stringify(limits)} data-entries={entries.length} data-zone={zone} />
   ),
 }))
+// Its own queries and chart are tested with it (waterQuality.test.tsx).
+vi.mock('../WaterQuality', () => ({ WaterQuality: () => <div data-testid="water-quality" /> }))
 vi.mock('../DryGuardCard', () => ({ DryGuardCard: ({ limits }: { limits: unknown }) => <div data-testid="dry-guard-card" data-limits={JSON.stringify(limits)} /> }))
 
 vi.mock('@/src/utils/trpc', () => {
@@ -149,6 +151,8 @@ describe('WaterPage: tank and pump', () => {
   it('shows the due chores with the rows the sidebar\'s Needs you shares', () => {
     render(<WaterPage />)
     expect(screen.getByTestId('due-chores')).toBeTruthy()
+    // And the water's pH and EC over time, when something reports them.
+    expect(screen.getByTestId('water-quality')).toBeTruthy()
   })
 
   it('finds the next run on the unit\'s clock, not the browser\'s', () => {

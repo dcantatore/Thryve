@@ -193,6 +193,14 @@ or 7d), with the hours the light was on shaded behind it, fainter while it was
 dimmed, and each pump run marked along the bottom. pH climbs through the lit
 day and steps when the pump runs; the shading shows which is which.
 
+The same chart is at the bottom of **Water**, under **Water quality**, with
+that page's ranges (24h, 7d or 30d), so a watering can be read against what
+it did to the water. It isn't there until a source has posted pH or EC. On
+every page, the sidebar has a line for each of pH and EC with an arrow for
+which way it has gone over the last hour: rising, falling, or steady when it
+moved less than 0.05 pH or 0.025 mS/cm. The arrow appears once there are 15
+minutes of readings.
+
 The shading is what the unit saw the light and pump do, not what the schedule
 said. So:
 
