@@ -86,6 +86,9 @@ Authorization: Bearer <source token>
   and pump change to every source would make core keep delivery state for
   devices that may be off, and a box that missed a push would have a hole it
   couldn't fill. A pull is stateless on core and repeatable.
+  [ADR 0035](0035-pump-run-hints.md) adds one push beside it, a hint that the
+  pump is running: that one has to be timely and may be lost, and this one
+  has to be complete and may be late.
 - **Plain REST and JSON, not tRPC or GraphQL.** tRPC is for core's own UI and
   the iOS app (ADR 0005), which share its types. A device is built in whatever
   it is built in, against an OpenAPI document, as `POST /api/readings` and

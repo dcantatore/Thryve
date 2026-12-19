@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+- **Creation**: [ADR 0035](adr/0035-pump-run-hints.md), telling a source when the pump runs: a device that sends `source.boost_port` in its readings batch gets `POST /api/boost {reason, for_s}` at the address the batch came from when the pump turns on and when a run ends, so it can read faster. Best-effort, LAN-only and off the pump's path. [ADR 0033](adr/0033-external-readings.md#trust) and [ADR 0034](adr/0034-events.md#why-pull-and-why-rest) point to the exception.
+- **Update**: [External sources](EXTERNAL_SOURCES.md#be-told-when-the-pump-runs) covers how a device asks, what arrives and the row's new line; "the unit never contacts the device" now names the exception.
 - **Update**: [External sources](EXTERNAL_SOURCES.md#see-them-against-the-light-and-the-pump): the water quality chart is on Water too, and the sidebar gives pH and EC a line each with a trend arrow.
 - **Creation**: [External sources](EXTERNAL_SOURCES.md), a guide of its own, moved out of Adding a probe and extended: how it works end to end, the Sensors screen's list and dialogs step by step, connecting the seedypod sensors box, and troubleshooting by status and symptom.
 - **Update**: [Adding a probe](SENSORS.md#external-sources) keeps a summary and points there.

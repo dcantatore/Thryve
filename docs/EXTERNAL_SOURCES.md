@@ -4,7 +4,7 @@ title: "External sources"
 description: "Readings from a device off the unit: what an external source is, the Sensors screen's list and dialogs step by step, how a device posts pH, EC and water temperature with its token, how long a reading counts, the chart against the light and pump, connecting the seedypod sensors box, and what to check when nothing arrives."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-19T04:30:00+00:00"}
-sources: [{"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "src/components/Sensors/ExternalSources.tsx: the External sources list and its dialogs"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/hardware/readings.ts", "title": "src/hardware/readings.ts: how a posted batch is checked and taken"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/docs/configuration.md", "title": "seedypod/sensors: configuration, the [[publishers]] and [[events]] blocks"}]
+sources: [{"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "/adr/0035-pump-run-hints.md", "title": "ADR 0035: Telling a source when the pump runs"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "src/components/Sensors/ExternalSources.tsx: the External sources list and its dialogs"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/hardware/readings.ts", "title": "src/hardware/readings.ts: how a posted batch is checked and taken"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/docs/configuration.md", "title": "seedypod/sensors: configuration, the [[publishers]] and [[events]] blocks"}]
 ---
 
 # External sources
@@ -40,7 +40,9 @@ and keep reading it with the network down.
 1. **You register the device** on the Sensors screen and give it a name. The
    unit makes a token for it and shows it once.
 2. **You put the unit's address and the token into the device.** From then on
-   the unit never contacts the device: the device does all the talking.
+   the device does the talking. The unit contacts it for one thing only, and
+   only if the device asked: to say that the pump is running
+   ([below](#be-told-when-the-pump-runs)).
 3. **The device posts its readings** to `POST /api/readings` on its own
    schedule, with the token in an `Authorization: Bearer` header. The token
    says which source is posting; nothing else in the request does.
@@ -53,6 +55,8 @@ and keep reading it with the network down.
    on its last value.
 6. **The device can ask** `GET /api/events` when the light was on and the
    pump ran, with the same token, to draw them behind its own charts.
+7. **The device can ask to be told when the pump runs**, so it can read
+   faster while a watering stirs the tank.
 
 The unit keeps only a hash of the token, so it can check one but never show
 it again. Each source has its own, so one device can be cut off without
@@ -99,6 +103,7 @@ Each source is a row:
 | Name | The name you gave it |
 | Under the name | What the device says it is and how often it reads ("seedypod-sensors 0.1.0 · every 60 s"), once it has posted |
 | **Calibrated:** | The day the device says each probe was last calibrated, if it sends that |
+| **Told when the pump runs, at** | The address and port the unit tells it at, if the device asked; and why the last message didn't arrive, when it didn't |
 | Quantities | What it provides (pH, EC, water temperature), each with its current value while one is on screen. "No reading taken from it yet" when it has posted and every reading was refused |
 | State | **posting** with how long ago, in green; **quiet since** a time, in amber, once its last post is older than its readings stay current; **never posted**; or **revoked** with how long ago |
 
@@ -145,6 +150,7 @@ refuses the batch.
 | `ts` | When it was read: ISO 8601 with an offset (`Z` or `+01:00`). Required. |
 | `source.model` | Optional. What the device is; shown in the list. |
 | `source.interval_s` | Optional. How often the device reads, in seconds. Default 60. |
+| `source.boost_port` | Optional. The port the device takes `POST /api/boost` on, 1 to 65535: [it is then told when the pump runs](#be-told-when-the-pump-runs). |
 | `calibrated` | Optional. When each probe was last calibrated, by sensor. |
 
 Limits: 1,000 readings or 1 MB per request. A reading more than 5 minutes
@@ -263,6 +269,50 @@ no light events from before the unit began recording them, and an event ends
 where the unit stopped watching. Ask when a chart needs it, not on a timer:
 nothing is pushed.
 
+## Be told when the pump runs
+
+A watering changes the tank within seconds, and a device that reads once a
+minute sees little of it. A device can ask the unit to say when the pump
+runs, and read faster for that long. This is the one request the unit makes
+to a device ([ADR 0035](adr/0035-pump-run-hints.md)).
+
+**To ask**, send `source.boost_port` in every readings batch: the port your
+device listens on.
+
+```json
+{ "source": { "interval_s": 60, "boost_port": 80 }, "readings": [] }
+```
+
+The unit remembers the port and the address the batch came from. A batch
+without the field stops it, so a device that no longer listens isn't told for
+longer than one interval.
+
+**What arrives**, at that address and port:
+
+```http
+POST /api/boost
+Content-Type: application/json
+
+{ "reason": "pump", "for_s": 900 }
+```
+
+`for_s` is how many seconds from now to keep reading fast, from 0 to 3600. A
+later message replaces an earlier one.
+
+| When | `for_s` |
+|---|---|
+| The pump turns on | The run's length plus 600 (ten minutes for the tank to mix). 900 when the unit doesn't know the run's length. |
+| The run ends, however it ended | 600 |
+
+Answer with any `2xx`. The unit waits 3 seconds, tries once more a second
+later, and then gives up until the next message: nothing on the unit depends
+on it. Treat it as a hint and no more: there is no token on it, so anything on
+your network could send one. The unit only tells an address on your own
+network, and never follows a redirect.
+
+Keep posting `source.interval_s` as the pace you read at normally, not the
+fast one: it sets how long a reading counts.
+
 ## Connect the seedypod sensors box
 
 [seedypod/sensors](https://github.com/seedypod/sensors) is a standalone pH
@@ -313,6 +363,8 @@ Things particular to the box:
   for five minutes after, its readings are held back, so the sensor can go
   quiet on the unit for that long.
 - Its probes are calibrated on the box's own page, and the dates show here.
+- A box whose version reads faster during a watering asks to be told when the
+  pump runs by itself. Its row here then says where it is told.
 - It stores conductivity in mS/cm, as the unit does.
 
 The box's own documentation has the rest: its
@@ -393,5 +445,6 @@ response with the token), `PATCH /api/external-sources/{id} {name}`,
 `DELETE /api/external-sources/{id}` (revoke), `POST /api/readings` and
 `GET /api/events`, all in `/api/openapi.json`. There is no MCP tool for
 making or revoking a source: like adding a probe, it's a person's decision.
-See [ADR 0033](adr/0033-external-readings.md) and, for events,
-[ADR 0034](adr/0034-events.md).
+See [ADR 0033](adr/0033-external-readings.md), for events
+[ADR 0034](adr/0034-events.md), and for the message a device gets when the
+pump runs [ADR 0035](adr/0035-pump-run-hints.md).

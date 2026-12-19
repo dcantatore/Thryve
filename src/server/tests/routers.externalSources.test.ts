@@ -39,7 +39,7 @@ describe('externalSources router', () => {
     expect(await c.externalSources.list()).toEqual([])
     const made = await c.externalSources.create({ name: '  pH box ' })
     expect(made.token).toMatch(/^spsrc_[0-9a-f]{40}$/)
-    expect(made.source).toEqual({ id: made.source.id, name: 'pH box', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {} })
+    expect(made.source).toEqual({ id: made.source.id, name: 'pH box', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {}, boost: null })
     expect(seen).toEqual(['externalSources'])
     const stored = store.externalSources.get(made.source.id)
     expect(stored?.tokenHash).toBe(await hashToken(made.token))
@@ -84,7 +84,7 @@ describe('externalSources router', () => {
     store.externalSources.update(source.id, { sensors: ['ph'], intervalS: 600, model: 'seedypod-sensors 0.1.0', calibrated: { ph: '2026-12-15T09:00:00.000Z' } })
     store.externalSources.posted(source.id, '2026-12-17T09:59:00.000Z')
     seen.length = 0
-    expect(await c.externalSources.rename({ id: source.id, name: 'Tank box' })).toEqual({ id: source.id, name: 'Tank box', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: '2026-12-17T09:59:00.000Z', sensors: ['ph'], model: 'seedypod-sensors 0.1.0', intervalS: 600, freshS: 900, calibrated: { ph: '2026-12-15T09:00:00.000Z' } })
+    expect(await c.externalSources.rename({ id: source.id, name: 'Tank box' })).toEqual({ id: source.id, name: 'Tank box', createdAt: '2026-12-17T10:00:00.000Z', revokedAt: null, lastPostAt: '2026-12-17T09:59:00.000Z', sensors: ['ph'], model: 'seedypod-sensors 0.1.0', intervalS: 600, freshS: 900, calibrated: { ph: '2026-12-15T09:00:00.000Z' }, boost: null })
     expect(seen).toEqual(['externalSources'])
   })
 

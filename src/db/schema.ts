@@ -417,6 +417,9 @@ export const externalSources = sqliteTable('external_sources', {
   intervalS: real(),
   /** JSON { [SensorId]: ISO time }: when it says each probe was last calibrated. */
   calibrated: text().notNull().default('{}'),
+  /** The port it takes `POST /api/boost` on (ADR 0035), and the address its last batch came from; null while it hasn't asked. */
+  boostPort: integer(),
+  boostAddress: text(),
 })
 
 /**

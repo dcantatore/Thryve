@@ -36,3 +36,4 @@ Format follows [sleepypod/core](https://sleepypod.github.io/) (`# ADR NNNN: Titl
 - [0032 Outbound notifications](0032-outbound-notifications.md)
 - [0033 Readings from external sources](0033-external-readings.md) — proposed
 - [0034 Events for charts](0034-events.md) — proposed
+- [0035 Telling a source when the pump runs](0035-pump-run-hints.md) — proposed

@@ -101,6 +101,10 @@ the analysis ingest token and Home Assistant's broker password. Nothing on the
 pump's safety path reads an external reading: `PumpGuard` and the dry-run
 guard use the unit's own sensors.
 
+The unit never contacts a source, with one exception added later:
+[ADR 0035](0035-pump-run-hints.md) tells a source that asked when the pump
+runs, at the address its batch came from.
+
 ## Consequences
 
 - **ADR 0025 is superseded.** No `role` or `parent` in the HAL contract, no

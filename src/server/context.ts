@@ -18,6 +18,7 @@ import type { HomeKitControl } from '../homekit/types'
 import type { BridgeStatus } from '../mqtt/bridge'
 import type { LoggingControl } from '../logging/policy'
 import type { Notifier } from '../notify/notifier'
+import type { PumpBoost } from '../hardware/boost'
 
 export interface Context {
   hal: HalClient
@@ -34,6 +35,8 @@ export interface Context {
   flash: FlashMeter
   /** Outbound notifications to ntfy or a webhook (ADR-0032); dormant until the owner picks one. */
   notifier: Notifier
+  /** Tells external sources when the pump runs (ADR 0035). */
+  boost: PumpBoost
   /** The Database view's scan; absent in tests. */
   database?: DatabaseInspector
   /** Present when stills go through the opt-in off-device mirror (the unit; not tests or the demo). */

@@ -38,6 +38,11 @@ export function staticCacheControl(path: string, contentType: string | null): st
   return path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=86400'
 }
 
+/** The address a request came from: the node server hands its socket in `env`, and a test's `app.request` hands none. */
+export function remoteAddress(env: unknown): string | null {
+  return (env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? null
+}
+
 /** A request's body as text, or null once it runs past `max` bytes: the rest is never read. */
 export async function textUpTo(req: Request, max: number): Promise<string | null> {
   const reader = req.body?.getReader()
@@ -129,7 +134,7 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
     if (!parsed.success) return c.json({ error: 'invalid batch', issues: parsed.error.issues }, 400)
     if (parsed.data.readings.length > MAX_READINGS) return c.json({ error: `batch over ${MAX_READINGS} readings; post fewer per request` }, 413)
     // By its id: the source is read again now the body is in, and it may have been revoked or posted meanwhile.
-    const out = ingestReadings(ctx, source.id, parsed.data)
+    const out = ingestReadings(ctx, source.id, parsed.data, remoteAddress(c.env))
     if (out === 'revoked') return c.json({ error: 'unauthorized' }, 401)
     // A device moves on after a 2xx and never sends these again; after a 5xx it does.
     if (out === 'unstored') return c.json({ error: 'the unit couldn\'t store these readings; send them again' }, 503)

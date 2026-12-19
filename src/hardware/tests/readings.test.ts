@@ -1,5 +1,8 @@
+import { serve } from '@hono/node-server'
 import Database from 'better-sqlite3'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -118,7 +121,7 @@ describe('POST /api/readings', () => {
     expect(u.history('ec')).toEqual([['2026-12-17T09:59:59.123Z', 1.42]])
     expect(u.history('water_temp')).toEqual([[at(0), 21.5]])
 
-    expect(await u.c.externalSources.list()).toEqual([{ id, name: 'pH box', createdAt: at(0), revokedAt: null, lastPostAt: at(0), sensors: ['ph', 'ec', 'water_temp'], model: 'seedypod-sensors 0.1.0', intervalS: 60, freshS: 180, calibrated: { ph: '2026-12-15T09:00:00Z', ec: '2026-12-15T09:10:00Z' } }])
+    expect(await u.c.externalSources.list()).toEqual([{ id, name: 'pH box', createdAt: at(0), revokedAt: null, lastPostAt: at(0), sensors: ['ph', 'ec', 'water_temp'], model: 'seedypod-sensors 0.1.0', intervalS: 60, freshS: 180, calibrated: { ph: '2026-12-15T09:00:00Z', ec: '2026-12-15T09:10:00Z' }, boost: null }])
     expect(u.posted('externalSources')).toBe(1)
     // The next post changes nothing about the source but when it last posted: no one is told to refetch.
     vi.setSystemTime(T0 + MIN)
@@ -260,6 +263,7 @@ describe('POST /api/readings', () => {
     expect((await bad({ readings: [], source: 'seedypod-sensors' })).error).toBe('invalid batch')
     expect((await bad({ readings: [], source: { interval_s: '60' } })).error).toBe('invalid batch')
     expect((await bad({ readings: [], source: { model: 'x'.repeat(121) } })).error).toBe('invalid batch')
+    for (const boost_port of [0, 65536, 80.5, '80']) expect((await bad({ readings: [], source: { boost_port } })).error).toBe('invalid batch')
     expect((await bad({ readings: [], calibrated: { ph: 'last week' } })).error).toBe('invalid batch')
     expect((await bad({ readings: [], calibrated: { ph: '2026-12-15T09:00:00' } })).error).toBe('invalid batch')
     // Nothing of a refused body is kept, not even its good readings.
@@ -267,6 +271,78 @@ describe('POST /api/readings', () => {
     expect(u.history('ph')).toEqual([])
     // Metadata it doesn't know is ignored; no readings at all is an empty answer.
     expect(await u.send(token, [], { source: { model: 'x'.repeat(120), firmware: 2 }, calibrated: { orp: 'never' }, note: 'hi' })).toEqual({ current: 0, history: 0, refused: [] })
+  })
+
+  it('remembers where a source asked to be told of pump runs, and forgets once a batch stops asking', async () => {
+    const u = unit()
+    const { id, token } = await u.source()
+    const from = (remoteAddress: string | undefined, source?: Record<string, unknown>) => u.app.request('/api/readings', { method: 'POST', headers: { 'content-type': 'application/json', 'authorization': `Bearer ${token}` }, body: JSON.stringify({ readings: [], source }) }, { incoming: { socket: { remoteAddress } } })
+    const stored = () => {
+      const s = u.store.externalSources.get(id)
+      return [s?.boostAddress, s?.boostPort]
+    }
+    const told = async () => (await u.c.externalSources.list())[0]?.boost
+    expect(stored()).toEqual([null, null])
+    // An IPv4 address the socket reports mapped into IPv6 is that IPv4 address.
+    expect((await from('::ffff:192.168.2.19', { boost_port: 80 })).status).toBe(200)
+    expect(stored()).toEqual(['192.168.2.19', 80])
+    expect(await told()).toEqual({ at: '192.168.2.19:80', problem: null })
+    expect(u.posted('externalSources')).toBe(2)
+    // The same again changes nothing; a new address or port is taken from the newest batch.
+    await from('192.168.2.19', { boost_port: 80 })
+    expect(u.posted('externalSources')).toBe(2)
+    await from('192.168.2.40', { boost_port: 8080, model: 'box' })
+    expect(stored()).toEqual(['192.168.2.40', 8080])
+    await from('fd00::19', { boost_port: 8080 })
+    expect(await told()).toEqual({ at: '[fd00::19]:8080', problem: null })
+    // An address off the LAN is kept as what the device said, and never told.
+    await from('203.0.113.7', { boost_port: 80 })
+    expect(stored()).toEqual(['203.0.113.7', 80])
+    expect(await told()).toBeNull()
+    // No address to be had: the port alone tells nobody.
+    await from(undefined, { boost_port: 80 })
+    expect(stored()).toEqual([null, 80])
+    expect(await told()).toBeNull()
+    await from('192.168.2.19', { boost_port: 80 })
+    // A batch that says nothing of it, with or without `source`, stops it.
+    await from('192.168.2.19', { model: 'box' })
+    expect(stored()).toEqual([null, null])
+    await from('192.168.2.19', { boost_port: 80 })
+    await from('192.168.2.19')
+    expect(stored()).toEqual([null, null])
+    // A forwarded-for header is the sender's word, not where the batch came from.
+    await u.post(token, { readings: [], source: { boost_port: 80 } })
+    expect(stored()).toEqual([null, 80])
+  })
+
+  it('tells a device that posted over the real server at the address its socket had, when the pump runs', async () => {
+    const u = unit()
+    const { id, token } = await u.source()
+    const got: Array<{ url: string | undefined, type: string | undefined, body: unknown }> = []
+    const device = createServer((req, res) => {
+      let text = ''
+      req.on('data', (d: Buffer) => (text += d.toString()))
+      req.on('end', () => {
+        got.push({ url: req.url, type: req.headers['content-type'], body: JSON.parse(text) })
+        res.end('{}')
+      })
+    }).listen(0, '127.0.0.1')
+    const server = serve({ fetch: u.app.fetch, port: 0, hostname: '127.0.0.1' })
+    try {
+      await new Promise(r => server.once('listening', r))
+      const boost_port = (device.address() as AddressInfo).port
+      const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/readings`, { method: 'POST', headers: { 'content-type': 'application/json', 'authorization': `Bearer ${token}` }, body: JSON.stringify({ readings: [], source: { boost_port } }) })
+      expect(r.status).toBe(200)
+      expect(u.store.externalSources.get(id)).toMatchObject({ boostAddress: '127.0.0.1', boostPort: boost_port })
+      u.core.ctx.boost.start()
+      await u.sim.setActuator('pump', { on: true, durationS: 120 })
+      await vi.waitFor(() => expect(got).toEqual([{ url: '/api/boost', type: 'application/json', body: { reason: 'pump', for_s: 720 } }]))
+    }
+    finally {
+      u.core.ctx.boost.stop()
+      server.close()
+      device.close()
+    }
   })
 
   it('answers 413 over 1,000 readings or 1 MB, by the header or by what actually arrives', async () => {
@@ -665,7 +741,7 @@ describe('the OpenAPI document', () => {
     expect(Object.keys(post?.responses ?? {})).toEqual(['200', '400', '401', '413', '503'])
     const body = (post?.requestBody as { content: Record<string, { schema: Record<string, unknown> }> }).content['application/json']?.schema
     expect(body).not.toHaveProperty('$schema')
-    expect(body).toMatchObject({ type: 'object', required: ['readings'], properties: { readings: { type: 'array', maxItems: 1000, items: { required: ['sensor', 'value', 'unit', 'ts'], properties: { sensor: { enum: ['ph', 'ec', 'water_temp'] } } } }, source: { properties: { interval_s: { type: 'number' }, model: { type: 'string' } } }, calibrated: { properties: { ph: { type: 'string' } } } } })
+    expect(body).toMatchObject({ type: 'object', required: ['readings'], properties: { readings: { type: 'array', maxItems: 1000, items: { required: ['sensor', 'value', 'unit', 'ts'], properties: { sensor: { enum: ['ph', 'ec', 'water_temp'] } } } }, source: { properties: { interval_s: { type: 'number' }, model: { type: 'string' }, boost_port: { type: 'integer', minimum: 1, maximum: 65535 } } }, calibrated: { properties: { ph: { type: 'string' } } } } })
     expect(post?.responses?.['200']).toMatchObject({ content: { 'application/json': { schema: { required: ['current', 'history', 'refused'], properties: { refused: { items: { required: ['index', 'reason'] } } } } } } })
     expect(post?.responses?.['401']).toMatchObject({ content: { 'application/json': { schema: { required: ['error'] } } } })
   })

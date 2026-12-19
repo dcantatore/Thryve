@@ -41,7 +41,7 @@ vi.mock('@/src/utils/trpc', () => ({
 }))
 
 const TOKEN = `spsrc_${'ab12'.repeat(10)}`
-const base: Source = { id: 1, name: 'Tank probe', createdAt: ago(86_400_000), revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {} }
+const base: Source = { id: 1, name: 'Tank probe', createdAt: ago(86_400_000), revokedAt: null, lastPostAt: null, sensors: [], model: null, intervalS: null, freshS: 180, calibrated: {}, boost: null }
 const posting: Source = { ...base, lastPostAt: ago(8_000), sensors: ['ec', 'ph'], model: 'seedypod-sensors 0.1', intervalS: 60, calibrated: { ec: '2025-11-02T09:10:00Z', ph: '2026-12-15T09:00:00Z' } }
 const quiet: Source = { ...base, id: 2, name: 'Greenhouse', lastPostAt: ago(3_600_000), sensors: ['water_temp'] }
 const revoked: Source = { ...posting, id: 3, name: 'Old probe', revokedAt: ago(3 * 86_400_000) }
@@ -108,6 +108,12 @@ describe('ExternalSources', () => {
     expect(screen.queryByText(/An external source is/)).toBeNull()
   })
 
+  it('says where a source is told of pump runs, and when the last message didn\'t arrive', () => {
+    render(<ExternalSources sources={[{ ...posting, boost: { at: '192.168.2.19:80', problem: null } }, { ...quiet, boost: { at: '192.168.2.40:8080', problem: 'no answer in 3 s' } }]} current={{}} />)
+    expect(within(screen.getByTestId('source-1')).getByText('Told when the pump runs, at 192.168.2.19:80')).toBeTruthy()
+    expect(within(screen.getByTestId('source-2')).getByText('Told when the pump runs, at 192.168.2.40:8080 · last time it didn\'t answer: no answer in 3 s')).toBeTruthy()
+  })
+
   it('lists each source with its state, what it provides, its model and its calibration days', () => {
     render(<ExternalSources sources={[posting, quiet, { ...base, id: 4, name: 'New box' }]} current={{ ph: { ts: ago(8_000), value: 6.12, unit: 'pH', quality: 'good' } }} />)
     const row = within(screen.getByTestId('source-1'))
@@ -117,6 +123,7 @@ describe('ExternalSources', () => {
     expect(row.getByText('pH 6.12 · EC')).toBeTruthy()
     expect(row.getByText(`Calibrated: pH ${calibratedOn('2026-12-15T09:00:00Z', NOW)} · EC ${calibratedOn('2025-11-02T09:10:00Z', NOW)}`)).toBeTruthy()
     expect(row.getByText('posting · 8s ago').className).toContain('text-pod-ok')
+    expect(row.queryByText(/Told when the pump runs/)).toBeNull()
     const second = within(screen.getByTestId('source-2'))
     expect(second.getByText('Water temp')).toBeTruthy()
     expect(second.getByText(/^quiet since /).className).toContain('text-pod-attention')
