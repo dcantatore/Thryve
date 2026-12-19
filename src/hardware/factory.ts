@@ -2,6 +2,7 @@ import type { EventBus } from '../lib/eventBus'
 import { ExternalHal } from './external'
 import { MqttHalClient } from './mqttClient'
 import { SimHal } from './sim'
+import { TankHal, type TankDistances } from './tank'
 import type { HalClient } from './types'
 
 export interface HalFactoryOptions {
@@ -10,16 +11,20 @@ export interface HalFactoryOptions {
   mqttUrl?: string
   unitId?: string
   httpBase?: string
+  /** Settings › Tank: the distances the tank's percentage goes by. Unset ⇒ hald's own. */
+  tank?: () => TankDistances
 }
 
 /**
  * Picks the hardware backend. With no HAL_MQTT_URL the simulator runs in
  * process, so `pnpm dev` and CI work without a Pi. With it, core connects to
  * the daemon over MQTT (and to its HTTP server for stills). Either way the
- * client also carries what external sources post (ADR 0033).
+ * client also carries what external sources post (ADR 0033), and reads the
+ * tank's percentage by the distances in Settings.
  */
 export async function createHal(opts: HalFactoryOptions): Promise<HalClient> {
-  return new ExternalHal(await hardware(opts), { events: opts.events })
+  const unit = await hardware(opts)
+  return new ExternalHal(opts.tank ? new TankHal(unit, { tank: opts.tank, events: opts.events }) : unit, { events: opts.events })
 }
 
 async function hardware(opts: HalFactoryOptions): Promise<HalClient> {

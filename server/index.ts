@@ -45,8 +45,8 @@ const dbPath = process.env.DATABASE_URL ?? `${DATA_DIR}/seedypod.db`
 const logging = new RecordingPolicy({ path: policyPath(process.env, dbPath) })
 if (process.env.NODE_ENV === 'production') installRecordingPolicy(logging)
 const events = createEventBus()
-const hal = await createHal({ events })
 const store = new SqliteStore({ url: dbPath })
+const hal = await createHal({ events, tank: () => store.settings.get() })
 // SEED_DEMO=1 fills a new database with the browser demo's story, for testing on the simulator.
 if (process.env.SEED_DEMO === '1' && seedIfFresh(store, hal)) console.log('seeded the demo data (SEED_DEMO=1)')
 // Capture analysis runs on a worker thread when the bundled worker sits next to this file (a build);
