@@ -105,3 +105,25 @@ dose that caused it, and the unit can learn your tank's response
 ([ADR 0029](adr/0029-care-engine-and-agent-boundary.md)). An agent can log what
 you tell it over MCP (`log_tank_action`) and read the log back
 (`list_tank_actions`). The log is in the database, so backups carry it.
+
+### Top-offs the unit sees by itself
+
+With an EC reading, the unit recognises a top-off without being told
+([ADR 0036](adr/0036-top-off-detection.md)). Plain water drops EC in a step:
+a fall of 8 % or more (at least 0.1 mS/cm) from the readings just before it
+is logged as **Topped off**, marked **detected**, with the readings in its
+note: "EC 3.07 → 2.50 mS/cm, pH 7.8 → 7.2".
+
+- **While the tank mixes**, nothing is concluded from pH or EC. The sidebar
+  says "Top-off detected, settling", Feed doesn't come due on a low EC, and
+  Autopilot rules on an average of pH or EC wait. The tank counts as mixed
+  once the readings have held steady for 10 minutes, and after 45 minutes
+  whatever they do.
+- **After that**, trends and averages count from where it settled, so the
+  step itself never reads as drift or as an hour of low EC.
+- **If you log the top-off yourself** within half an hour, yours replaces the
+  detected entry. If one is already in the log, none is added.
+- **If it wasn't a top-off**, remove the entry. It isn't added again.
+
+A top-off with nutrient already mixed in may not move EC enough to be seen.
+Log that one by hand.

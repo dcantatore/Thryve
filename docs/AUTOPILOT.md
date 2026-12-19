@@ -76,6 +76,14 @@ backtest and run log, then arm it. A starter is greyed out when the unit lacks
 its sensor ("no pH probe") or a rule of that name exists. The section goes away
 once you've added every one the unit can run.
 
+A top-off doesn't trip the pH and EC rules. When the EC readings show plain
+water going in, an average of pH or EC is unknown until the tank has mixed
+(10 to 45 minutes), so a rule on it skips, and its run log says
+`condition-unknown`. After that the average covers only the readings since,
+not the hour across the step ([ADR 0036](adr/0036-top-off-detection.md)).
+This holds for any rule on an average, minimum or maximum of pH or EC. A
+backtest doesn't apply it.
+
 ## Backtest before you arm
 
 Every rule on the list carries a **standing 7-day backtest**, replayed in the

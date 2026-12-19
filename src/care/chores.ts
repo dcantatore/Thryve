@@ -15,6 +15,7 @@ import { type Catalog, findPlant, plantFacts } from '../plants/catalog'
 import { catalogFor } from '../plants/custom'
 import type { Pod, Store, TankActionKind } from '../store/types'
 import { CITE, type Citation, type CropGroup, EC_TARGETS, FRUITING_FOR_FAST_REFRESH, REFRESH_DAYS, REFRESH_FRUITING_DAYS, SPROUT_DOSE_DAYS, TANK_MIN_PCT, TOP_OFF_DAYS } from './knowledge'
+import { waterTopOff } from './topOff'
 
 export const CHORE_IDS = ['thin', 'trim_roots', 'top_off', 'refresh', 'feed', 'clean'] as const
 export type ChoreId = typeof CHORE_IDS[number]
@@ -217,6 +218,9 @@ function feed(store: Store, snap: HalSnapshot, now: Date, planted: Pod[]): Chore
   const t = EC_TARGETS[group]
   const band = `${t.min.toFixed(1)}–${t.max.toFixed(1)} mS/cm for ${group}`
   const base = { ...c, basis: 'reading' as const, dueAt: null, readings: [asReading('ec', reading)], citations: [CITE.phEc, CITE.dosesByProduct] }
+  // Plain water still mixing reads low at the probe before the tank reads true (ADR 0036).
+  const mixing = raw < t.min ? waterTopOff(store, now, SETTLE_MS) : null
+  if (mixing && mixing.settledAt === null) return { ...base, state: 'ok', reason: `EC ${ec} mS/cm, below the ${band}, but a top-off was detected ${Math.max(1, Math.round((now.getTime() - Date.parse(mixing.at)) / 60_000))} min ago: waiting for the reading to settle.` }
   if (raw < t.min) return settle({ ...base, state: 'due', dueAt: now.toISOString(), reason: `EC ${ec} mS/cm, below the ${band}: feed until it reads about ${t.min}. With Gardyn Plant Food, start with ${fullTank(store, 0.5)} (1/2 tsp per gallon) and read again; other products differ.` }, done, now)
   if (raw > t.max) return { ...base, state: 'ok', reason: `EC ${ec} mS/cm, above the ${band}: don't feed. Topping off with plain water brings it down.` }
   if (raw < t.min + 0.1) return { ...base, state: 'soon', reason: `EC ${ec} mS/cm, at the low end of the ${band}: feed in the next few days.` }

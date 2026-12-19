@@ -70,11 +70,25 @@ describe('TankLog', () => {
     expect(log.getByText('Added pH Down 2 mL')).toBeTruthy()
     expect(log.getByText('pH read 6.9')).toBeTruthy()
     expect(log.getByText('agent')).toBeTruthy()
+    expect(log.queryByText('detected')).toBeNull()
     expect(log.getByText('Today 09:00')).toBeTruthy()
     expect(log.getByText('Yesterday 18:00')).toBeTruthy()
     fireEvent.click(log.getByRole('button', { name: 'Remove Fed 1 tsp MaxiGro' }))
     expect(calls.removeAction).toHaveBeenCalledWith({ id: 1 })
     expect(calls.invalidate).toHaveBeenCalled()
+  })
+
+  it('marks a top-off the EC readings showed as detected, with the readings as its note', () => {
+    data.set('actions', [action(3, { kind: 'top_off', note: 'EC 3.07 → 2.50 mS/cm, pH 7.8 → 7.2', source: 'sensor' })])
+    render(<TankLog />)
+    const log = within(screen.getByTestId('tank-log'))
+    expect(log.getByText('Topped off')).toBeTruthy()
+    expect(log.getByText('EC 3.07 → 2.50 mS/cm, pH 7.8 → 7.2')).toBeTruthy()
+    expect(log.getByText('detected').getAttribute('title')).toBe('Seen in the EC readings, not logged by a person')
+    expect(log.queryByText('agent')).toBeNull()
+    // It can be removed like any other, when it wasn't one.
+    fireEvent.click(log.getByRole('button', { name: 'Remove Topped off' }))
+    expect(calls.removeAction).toHaveBeenCalledWith({ id: 3 })
   })
 
   it('logs a feed with its amount, unit and product', () => {

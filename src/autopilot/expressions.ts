@@ -9,6 +9,11 @@ import type { WindowStore } from './windows'
 export interface EvalContext {
   signal: (key: string) => number | undefined
   windows: WindowStore
+  /**
+   * Since when a window over this signal may be read: null when it can't be
+   * read at all yet, undefined when the whole window stands.
+   */
+  windowFloor?: (signal: string, lastMin: number) => number | null | undefined
   nowMs: number
   /** Minutes since local midnight in the unit's timezone. */
   nowMinutes: number
@@ -56,8 +61,11 @@ export function evaluateExpr(expr: Expr, ctx: EvalContext): number | undefined {
       return expr.value
     case 'signal':
       return ctx.signal(expr.signal)
-    case 'window':
-      return ctx.windows.aggregate(expr.fn, expr.signal, expr.lastMin, ctx.nowMs)
+    case 'window': {
+      const floor = ctx.windowFloor?.(expr.signal, expr.lastMin)
+      if (floor === null) return undefined
+      return ctx.windows.aggregate(expr.fn, expr.signal, expr.lastMin, ctx.nowMs, floor)
+    }
     case 'binary': {
       const l = evaluateExpr(expr.left, ctx)
       const r = evaluateExpr(expr.right, ctx)

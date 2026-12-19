@@ -126,7 +126,7 @@ export function createMcpServer(ctx: Context): McpServer {
   }, async () => text(await caller.care.chores()))
 
   server.registerTool('list_tank_actions', {
-    description: 'The tank action log, newest first: what was done to the tank and when (kind feed | top_off | refresh | ph_down | ph_up | clean | trim_roots | thin | other, amount and unit, product, note, and whether a person or an agent logged it). Read it beside history to attribute a change in ec, ph or water_level_pct to an action. kind filters; limit defaults to 20.',
+    description: 'The tank action log, newest first: what was done to the tank and when (kind feed | top_off | refresh | ph_down | ph_up | clean | trim_roots | thin | other, amount and unit, product, note, and source: user or agent for who logged it, sensor for a top-off the unit saw in the EC readings by itself, whose note has the EC and pH before and after). Read it beside history to attribute a change in ec, ph or water_level_pct to an action. kind filters; limit defaults to 20.',
     inputSchema: { kind: TankActionKind.optional(), limit: z.number().int().min(1).max(500).optional() },
   }, async i => text(await caller.tank.actions({ kind: i.kind, limit: i.limit ?? 20 })))
 

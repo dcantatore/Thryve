@@ -10,6 +10,7 @@ import type { UpdateClient } from '../update/client'
 import { createAutopilot } from '../autopilot/instance'
 import { CaptureService, MemorySink, type BlobSink } from '../camera/captures'
 import { CareEngine } from '../care/engine'
+import { TopOffWatch } from '../care/topOff'
 import type { MirroredSink } from '../camera/mirrorSink'
 import { LightArbiter } from '../control/light'
 import type { DatabaseInspector } from '../db/inspect'
@@ -124,6 +125,7 @@ export function createCore(o: CoreOptions): Core {
   const scheduler = new Scheduler({ store: o.store, hal: o.hal, events, light, now: o.now, clockTrusted: o.clockTrusted, autoHours: () => autoLight(o.store) })
   const grow = new GrowEngine({ store: o.store, events, now: o.now })
   const care = new CareEngine({ store: o.store, hal: o.hal, events, now: o.now })
+  const topOffs = new TopOffWatch({ store: o.store, events, now: o.now })
 
   let growTimer: ReturnType<typeof setInterval> | null = null
   if (o.startServices) {
@@ -138,6 +140,7 @@ export function createCore(o: CoreOptions): Core {
     grow.tick()
     growTimer = setInterval(() => grow.tick(), 15 * 60_000)
     care.start()
+    topOffs.start()
     captures.start(o.store.settings.get().captureIntervalMin)
     podCodes.start(() => o.now?.() ?? new Date(), () => o.store.settings.get().timezone)
     // A no-op unless the interval changed, so other settings keep the cadence.
@@ -170,6 +173,7 @@ export function createCore(o: CoreOptions): Core {
       recorder.stop()
       if (growTimer) clearInterval(growTimer)
       care.stop()
+      topOffs.stop()
       await o.hal.close()
       o.store.close()
     },

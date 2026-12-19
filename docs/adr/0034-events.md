@@ -66,7 +66,7 @@ Authorization: Bearer <source token>
   `null` while it is still going. Times are UTC instants.
 - **Kinds:** `light` (the grow light is on) and `pump` (the pump is running).
   `dose` and `top-up` are reserved for later. A client ignores kinds it
-  doesn't know.
+  doesn't know. (`top-up` has since been built: see the amendment below.)
 - **`level`:** the light's brightness from 0 to 1. A brightness change while
   on ends one event and starts the next. The pump has none. **`label`** is an
   optional short text; core sends none yet.
@@ -229,6 +229,15 @@ gaps too narrow to see are dropped or closed.
 - **Not built:** `label` (which source owned the light: the schedule, a manual
   hold, Autopilot), and the reserved kinds `dose` and `top-up`. Dosing waits
   for ADR 0014's hardware; top-ups could come from the tank log (ADR 0029).
+
+## Amendment 2026-12-19: the `top-up` kind
+
+`top-up` is served ([ADR 0036](0036-top-off-detection.md)). Each `top_off` in
+the tank log is an event of one instant: `end` equals `start`, and `label` is
+`"detected"` when the EC readings showed it or `"logged"` when a person or an
+agent entered it. An instant inside the window is returned though it has no
+length to overlap with. `kinds` left out now includes it. `dose` stays
+reserved.
 
 ## Implementation order
 

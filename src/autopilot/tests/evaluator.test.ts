@@ -41,6 +41,30 @@ describe('expressions', () => {
     expect(w.aggregate('avg', 'sensor.ph', 120, now)).toBeUndefined()
     expect(evaluateExpr({ kind: 'window', fn: 'avg', signal: 'sensor.ph', lastMin: 10 }, ctx({}, { windows: w }))).toBeUndefined()
   })
+
+  it('cuts a window short where it is told the readings begin to count, and holds one it is told can\'t be read', () => {
+    const w = new WindowStore()
+    for (let m = 0; m < 90; m++) w.record('sensor.ec', m < 60 ? 3 : 2, m * 60_000)
+    const now = 89 * 60_000
+    expect(w.aggregate('avg', 'sensor.ec', 59, now)).toBeCloseTo(2.5)
+    expect(w.aggregate('avg', 'sensor.ec', 59, now, 60 * 60_000)).toBe(2)
+    expect(w.aggregate('count', 'sensor.ec', 59, now, 80 * 60_000)).toBe(10)
+    // A floor before the window changes nothing; one after the newest sample leaves nothing.
+    expect(w.aggregate('avg', 'sensor.ec', 59, now, 0)).toBeCloseTo(2.5)
+    expect(w.aggregate('avg', 'sensor.ec', 59, now, now + 1)).toBeUndefined()
+    const avg = { kind: 'window' as const, fn: 'avg' as const, signal: 'sensor.ec', lastMin: 59 }
+    const asked: Array<[string, number]> = []
+    const floor = (v: number | null | undefined) => ctx({}, { windows: w, nowMs: now, windowFloor: (signal, lastMin) => {
+      asked.push([signal, lastMin])
+      return v
+    } })
+    expect(evaluateExpr(avg, floor(undefined))).toBeCloseTo(2.5)
+    expect(evaluateExpr(avg, floor(60 * 60_000))).toBe(2)
+    expect(evaluateExpr(avg, floor(null))).toBeUndefined()
+    expect(evaluateExpr({ ...avg, fn: 'count' }, floor(null))).toBeUndefined()
+    expect(asked[0]).toEqual(['sensor.ec', 59])
+    expect(evaluateExpr(avg, ctx({}, { windows: w, nowMs: now }))).toBeCloseTo(2.5)
+  })
 })
 
 describe('conditions', () => {

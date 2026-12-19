@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { COLLAPSED_KEY, Sidebar } from '../Sidebar'
+import { COLLAPSED_KEY, SETTLING, Sidebar } from '../Sidebar'
 
 const { data, path } = vi.hoisted(() => ({ data: new Map<string, unknown>(), path: { current: '/' } }))
 
@@ -152,6 +152,48 @@ describe('Sidebar', () => {
     data.delete('telemetry.history:water_temp')
     render(<Sidebar status={online} />)
     expect([trend('pH'), trend('EC'), trend('Water temp')]).toEqual([null, null, null])
+  })
+
+  it('says a top-off is settling in place of a trend for pH and EC, then takes the trend from where it settled', () => {
+    const now = Date.now()
+    const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+    const reading = (value: number, unit: string) => ({ ts: ago(0), value, unit, quality: 'good' })
+    data.set('system.info', { system: { caps: { sensors: ['ph', 'ec', 'water_temp'] } } })
+    data.set('sensors.latest', { ph: reading(7.2, 'pH'), ec: reading(2.5, 'mS/cm'), water_temp: reading(21.9, '°C') })
+    // An hour that crosses the step: read whole, both fell.
+    data.set('telemetry.history:ph', [{ ts: ago(55), value: 7.8 }, { ts: ago(31), value: 7.8 }, { ts: ago(29), value: 7.2 }, { ts: ago(20), value: 7.2 }, { ts: ago(0), value: 7.21 }])
+    data.set('telemetry.history:ec', [{ ts: ago(55), value: 3.07 }, { ts: ago(31), value: 3.07 }, { ts: ago(29), value: 2.5 }, { ts: ago(20), value: 2.47 }, { ts: ago(0), value: 2.5 }])
+    data.set('telemetry.history:water_temp', [{ ts: ago(55), value: 21 }, { ts: ago(0), value: 21.9 }])
+    const row = (label: string) => within(screen.getByText(label).closest('a') as HTMLElement)
+    const trend = (label: string) => row(label).queryByTestId('reading-trend')?.getAttribute('aria-label') ?? null
+    const settling = (label: string) => row(label).queryByTestId('reading-settling')?.getAttribute('aria-label') ?? null
+    render(<Sidebar status={online} />)
+    expect([trend('pH'), trend('EC')]).toEqual(['falling', 'falling'])
+    expect([settling('pH'), settling('EC')]).toEqual([null, null])
+    cleanup()
+    data.set('tank.topOff', { at: ago(30), before: 3.07, after: 2.5, settledAt: null })
+    render(<Sidebar status={online} />)
+    expect([settling('pH'), settling('EC'), settling('Water temp')]).toEqual([SETTLING, SETTLING, null])
+    expect(row('EC').getByTestId('reading-settling').getAttribute('title')).toBe('Top-off detected, settling')
+    // The water's temperature isn't stepped by it the same way: its trend stands.
+    expect([trend('pH'), trend('EC'), trend('Water temp')]).toEqual([null, null, 'rising'])
+    cleanup()
+    // Settled 20 minutes ago: only the readings since count, and they are steady.
+    data.set('tank.topOff', { at: ago(30), before: 3.07, after: 2.47, settledAt: ago(20) })
+    render(<Sidebar status={online} />)
+    expect([settling('pH'), settling('EC')]).toEqual([null, null])
+    expect([trend('pH'), trend('EC'), trend('Water temp')]).toEqual(['steady', 'rising', 'rising'])
+    cleanup()
+    // Settled five minutes ago: too little since to call a trend, and never one across the step.
+    data.set('tank.topOff', { at: ago(30), before: 3.07, after: 2.5, settledAt: ago(5) })
+    render(<Sidebar status={online} />)
+    expect([trend('pH'), trend('EC')]).toEqual([null, null])
+    cleanup()
+    // No reading on screen: nothing is said of it settling either.
+    data.set('tank.topOff', { at: ago(30), before: 3.07, after: 2.5, settledAt: null })
+    data.set('sensors.latest', { ph: reading(7.2, 'pH') })
+    render(<Sidebar status={online} />)
+    expect([settling('pH'), settling('EC')]).toEqual([SETTLING, null])
   })
 
   it('flags the unit\'s own reading beside a slow source\'s by the unit\'s pace, not the source\'s', () => {
