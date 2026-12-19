@@ -63,7 +63,9 @@ probe, a Home Assistant automation. The unit shows them as if its own probe
 had read them.
 
 Register one under **Sensors** → **External sources** → **Add source**: name
-the device, then give it the address and the token the unit shows, once.
+the device, then give it the address and the token the unit shows, once. The
+sensorpod box's side of that is in its own guide,
+[Connecting to seedypod](https://github.com/seedypod/sensorpod/blob/dev/docs/seedypod.md).
 [External sources](EXTERNAL_SOURCES.md) has the screen step by step, what a
 device sends, how long a reading counts, the chart against the light and the
 pump, connecting the sensors box, and troubleshooting.

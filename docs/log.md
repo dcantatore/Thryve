@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- **Update**: [External sources](EXTERNAL_SOURCES.md#connect-the-sensorpod-box), [Adding a probe](SENSORS.md#external-sources) and [Feeding](FEEDING.md#with-seedypod) point at sensorpod's own guides (connecting to seedypod, using the page) and its demo, now that it has documentation of its own.
 - **Update**: the pH and EC box is now sensorpod, at [seedypod/sensorpod](https://github.com/seedypod/sensorpod): [External sources](EXTERNAL_SOURCES.md#connect-the-sensorpod-box), [Adding a probe](SENSORS.md#external-sources) and ADRs 0025, 0033, 0034, 0035 and 0036 follow the new name and address.
 - **Update**: [HAL](hardware/hal.md#configuration-haltoml) says which distances the tank's percentage goes by: the app's comes from **Settings → Tank** (core works it out from `water_distance`), and hal.toml's `[tank]` only shapes the `water_level_pct` hald publishes for Home Assistant. [Maintenance](MAINTENANCE.md#routine-care) says the same of the dashboard's tank level.
 - **Update**: [External sources](EXTERNAL_SOURCES.md#see-them-against-the-light-and-the-pump): the tank's chart on Water has a pH lane under its time axis, over the target's band, while a pH reading is current.

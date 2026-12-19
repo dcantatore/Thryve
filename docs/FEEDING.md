@@ -57,8 +57,13 @@ minutes. Overshooting is the common mistake.
 
 ## With seedypod
 
-1. **Fit a pH and an EC probe** ([Adding a probe](SENSORS.md)). The readings
-   show under **Water quality** on the home screen and go into history.
+1. **Fit a pH and an EC probe** ([Adding a probe](SENSORS.md)), or stand a
+   [sensorpod](https://github.com/seedypod/sensorpod) box beside the tank and
+   have it post here ([External sources](EXTERNAL_SOURCES.md#connect-the-sensorpod-box)):
+   it has its own page, calibration wizard and
+   [advice on what to do about the water](https://github.com/seedypod/sensorpod/blob/dev/docs/using-the-page.md#the-verdict-line).
+   Either way the readings show under **Water quality** on the home screen
+   and go into history.
 2. **Feed to the EC target**, not the teaspoon. Add nutrient until EC reaches
    the target for the crop; add plain water to bring it down.
 3. **Let Autopilot watch** ([Autopilot](AUTOPILOT.md)). For example, notify
