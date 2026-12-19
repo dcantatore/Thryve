@@ -1,10 +1,10 @@
 ---
 type: "Guide"
 title: "External sources"
-description: "Readings from a device off the unit: what an external source is, the Sensors screen's list and dialogs step by step, how a device posts pH, EC and water temperature with its token, how long a reading counts, the chart against the light and pump, connecting the seedypod sensors box, and what to check when nothing arrives."
+description: "Readings from a device off the unit: what an external source is, the Sensors screen's list and dialogs step by step, how a device posts pH, EC and water temperature with its token, how long a reading counts, the chart against the light and pump, connecting the sensorpod box, and what to check when nothing arrives."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-19T04:30:00+00:00"}
-sources: [{"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "/adr/0035-pump-run-hints.md", "title": "ADR 0035: Telling a source when the pump runs"}, {"resource": "/adr/0036-top-off-detection.md", "title": "ADR 0036: Recognising a top-off in the EC readings"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "src/components/Sensors/ExternalSources.tsx: the External sources list and its dialogs"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/hardware/readings.ts", "title": "src/hardware/readings.ts: how a posted batch is checked and taken"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/docs/configuration.md", "title": "seedypod/sensors: configuration, the [[publishers]] and [[events]] blocks"}]
+sources: [{"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "/adr/0035-pump-run-hints.md", "title": "ADR 0035: Telling a source when the pump runs"}, {"resource": "/adr/0036-top-off-detection.md", "title": "ADR 0036: Recognising a top-off in the EC readings"}, {"resource": "https://github.com/seedypod/sensorpod", "title": "seedypod/sensorpod: the standalone pH and EC box"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "src/components/Sensors/ExternalSources.tsx: the External sources list and its dialogs"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/hardware/readings.ts", "title": "src/hardware/readings.ts: how a posted batch is checked and taken"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/docs/configuration.md", "title": "seedypod/sensorpod: configuration, the [[publishers]] and [[events]] blocks"}]
 ---
 
 # External sources
@@ -17,7 +17,7 @@ screen, in the history, to Autopilot rules and in the API.
 This page covers the whole of it: [when to use one](#when-to-use-one),
 [how it works](#how-it-works), [the screen](#the-screen-step-by-step),
 [what a device sends](#post-readings),
-[the seedypod sensors box](#connect-the-seedypod-sensors-box) and
+[the sensorpod box](#connect-the-sensorpod-box) and
 [troubleshooting](#troubleshooting).
 
 ## When to use one
@@ -28,7 +28,7 @@ This page covers the whole of it: [when to use one](#when-to-use-one),
 - **The probe is already on something else:** an ESPHome sensor, a Home
   Assistant automation, another controller. Anything that can make an HTTP
   request can be a source.
-- **You want the reference device.** [seedypod/sensors](https://github.com/seedypod/sensors)
+- **You want the reference device.** [seedypod/sensorpod](https://github.com/seedypod/sensorpod)
   is a standalone pH and EC box that posts here and also works by itself.
 
 Wire the probe to the unit instead (steps 1 to 4 above) when the Pi's header
@@ -324,9 +324,9 @@ network, and never follows a redirect.
 Keep posting `source.interval_s` as the pace you read at normally, not the
 fast one: it sets how long a reading counts.
 
-## Connect the seedypod sensors box
+## Connect the sensorpod box
 
-[seedypod/sensors](https://github.com/seedypod/sensors) is a standalone pH
+[seedypod/sensorpod](https://github.com/seedypod/sensorpod) is a standalone pH
 and EC box. It keeps its own history and page, posts its readings here, and
 asks here for the light's and pump's times to shade its own charts. Both use
 the one token.
@@ -379,8 +379,8 @@ Things particular to the box:
 - It stores conductivity in mS/cm, as the unit does.
 
 The box's own documentation has the rest: its
-[configuration](https://github.com/seedypod/sensors/blob/dev/docs/configuration.md)
-and its [API](https://github.com/seedypod/sensors/blob/dev/docs/api.md).
+[configuration](https://github.com/seedypod/sensorpod/blob/dev/docs/configuration.md)
+and its [API](https://github.com/seedypod/sensorpod/blob/dev/docs/api.md).
 
 ## Troubleshooting
 

@@ -242,7 +242,7 @@ Nothing here has run on real hardware:
 ## Amendment (2026-12-17): superseded by ADR 0033
 
 None of this was built. The pH and EC box became its own product,
-[seedypod/sensors](https://github.com/seedypod/sensors), and posts its readings
+[seedypod/sensorpod](https://github.com/seedypod/sensorpod), and posts its readings
 to core over a token-authenticated REST endpoint instead of running a second
 `hald` ([ADR 0033](0033-external-readings.md)). The rules that carry over: an
 offline or stale source leaves the snapshot, the unit's own probe wins a

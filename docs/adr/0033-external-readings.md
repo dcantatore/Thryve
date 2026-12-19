@@ -4,7 +4,7 @@ title: "ADR 0033: Readings from external sources"
 description: "Any device can post pH, EC and water-temperature readings to core over a token-authenticated REST endpoint; core merges them into the unit's sensors and drops them when they go stale. Supersedes ADR 0025."
 status: "draft"
 generated: {"by": "claude/opus-5.5", "at": "2026-12-17T22:30:00+00:00"}
-sources: [{"resource": "./0025-accessory-sensor-nodes.md", "title": "ADR 0025: Accessory sensor nodes (superseded)"}, {"resource": "./0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "./0019-pluggable-capture-analysis.md", "title": "ADR 0019: Pluggable capture analysis (the off-device ingest precedent)"}, {"resource": "./0012-deployment-and-trust.md", "title": "ADR 0012: Deployment and trust model"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}]
+sources: [{"resource": "./0025-accessory-sensor-nodes.md", "title": "ADR 0025: Accessory sensor nodes (superseded)"}, {"resource": "./0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "./0019-pluggable-capture-analysis.md", "title": "ADR 0019: Pluggable capture analysis (the off-device ingest precedent)"}, {"resource": "./0012-deployment-and-trust.md", "title": "ADR 0012: Deployment and trust model"}, {"resource": "https://github.com/seedypod/sensorpod", "title": "seedypod/sensorpod: the standalone pH and EC box"}]
 ---
 
 # ADR 0033: Readings from external sources
@@ -19,7 +19,7 @@ without soldering next to the water (ADR 0025). ADR 0025 answered that with a
 second `hald` that speaks the HAL contract to the unit's broker, which core
 merges behind `HalClient`. None of it was built.
 
-The pH and EC box is now its own product, [seedypod/sensors](https://github.com/seedypod/sensors),
+The pH and EC box is now its own product, [seedypod/sensorpod](https://github.com/seedypod/sensorpod),
 useful with or without seedypod. It shouldn't have to speak core's HAL
 contract, and core shouldn't care what kind of device the readings come from:
 that box, an ESPHome sensor, a Home Assistant automation or `curl`.
@@ -209,6 +209,6 @@ Decided in review (2026-12-18):
    calibration; tests with `SimHal`.
 4. Sensors screen: the External sources section.
 5. Update [Adding a probe](../SENSORS.md) with external sources.
-6. A real post from seedypod/sensors, then mark this ADR accepted.
+6. A real post from seedypod/sensorpod, then mark this ADR accepted.
 
 **Authors**: @ng

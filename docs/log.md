@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- **Update**: the pH and EC box is now sensorpod, at [seedypod/sensorpod](https://github.com/seedypod/sensorpod): [External sources](EXTERNAL_SOURCES.md#connect-the-sensorpod-box), [Adding a probe](SENSORS.md#external-sources) and ADRs 0025, 0033, 0034, 0035 and 0036 follow the new name and address.
 - **Update**: [HAL](hardware/hal.md#configuration-haltoml) says which distances the tank's percentage goes by: the app's comes from **Settings → Tank** (core works it out from `water_distance`), and hal.toml's `[tank]` only shapes the `water_level_pct` hald publishes for Home Assistant. [Maintenance](MAINTENANCE.md#routine-care) says the same of the dashboard's tank level.
 - **Creation**: [ADR 0036](adr/0036-top-off-detection.md), recognising a top-off in the EC readings: a fall of 8 % (at least 0.1 mS/cm) from the median of the readings before it is logged in the tank log as detected; trends, the feed chore and Autopilot averages of pH and EC wait until the tank has mixed and then count from there. [ADR 0034](adr/0034-events.md#amendment-2026-12-19-the-top-up-kind) is amended: `GET /api/events` serves `top-up`.
 - **Update**: [Feeding](FEEDING.md#top-offs-the-unit-sees-by-itself) covers detected top-offs in the tank log; [Autopilot](AUTOPILOT.md#starter-rules) says pH and EC rules wait through one; [External sources](EXTERNAL_SOURCES.md#see-them-against-the-light-and-the-pump) covers "Top-off detected, settling" on the sidebar and Water, and the `top-up` event kind.
