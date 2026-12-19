@@ -4,7 +4,7 @@ title: "Adding a probe"
 description: "Fit a pH, EC or water-temperature probe, add it from the Sensors screen, calibrate it, and remove it; or register an external source, a device off the unit that posts those readings to it and can ask it when the light was on and the pump ran."
 status: "draft"
 generated: {"by": "claude/opus-5.5", "at": "2026-10-31T08:30:00+00:00"}
-sources: [{"resource": "/adr/0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "/hardware/hal.md", "title": "hald reference"}, {"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}]
+sources: [{"resource": "/adr/0018-runtime-sensor-inventory.md", "title": "ADR 0018: Runtime sensor inventory"}, {"resource": "/hardware/hal.md", "title": "hald reference"}, {"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "https://github.com/seedypod/sensorpod", "title": "seedypod/sensorpod: the standalone pH and EC box"}]
 ---
 
 # Adding a probe
@@ -58,7 +58,7 @@ Assistant; its history is kept. Built-in sensors can't be removed from the app
 
 An external source is a device off the unit that measures pH, EC or water
 temperature and posts the readings to it over your network: the
-[seedypod sensors box](https://github.com/seedypod/sensors), an ESPHome
+[sensorpod box](https://github.com/seedypod/sensorpod), an ESPHome
 probe, a Home Assistant automation. The unit shows them as if its own probe
 had read them.
 

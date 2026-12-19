@@ -4,7 +4,7 @@ title: "ADR 0034: Events for charts"
 description: "A device that charts readings can ask core when the grow light was on and when the pump ran, over a token-authenticated REST endpoint, and shade those times behind its lines. Core records what the light and pump were seen to do, so the answer is what happened and not what was scheduled."
 status: "draft"
 generated: {"by": "claude/fable-5", "at": "2026-12-18T21:00:00+00:00"}
-sources: [{"resource": "./0033-external-readings.md", "title": "ADR 0033: Readings from external sources (the tokens this reuses)"}, {"resource": "./0021-sd-card-wear-and-recovery.md", "title": "ADR 0021: SD card wear and fast recovery (the write budget)"}, {"resource": "./0020-autopilot-reactive-automations.md", "title": "ADR 0020: Autopilot (who owns the light)"}, {"resource": "./0005-trpc.md", "title": "ADR 0005: tRPC for core's own clients"}, {"resource": "./0012-deployment-and-trust.md", "title": "ADR 0012: Deployment and trust model"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box, the first consumer"}]
+sources: [{"resource": "./0033-external-readings.md", "title": "ADR 0033: Readings from external sources (the tokens this reuses)"}, {"resource": "./0021-sd-card-wear-and-recovery.md", "title": "ADR 0021: SD card wear and fast recovery (the write budget)"}, {"resource": "./0020-autopilot-reactive-automations.md", "title": "ADR 0020: Autopilot (who owns the light)"}, {"resource": "./0005-trpc.md", "title": "ADR 0005: tRPC for core's own clients"}, {"resource": "./0012-deployment-and-trust.md", "title": "ADR 0012: Deployment and trust model"}, {"resource": "https://github.com/seedypod/sensorpod", "title": "seedypod/sensorpod: the standalone pH and EC box, the first consumer"}]
 ---
 
 # ADR 0034: Events for charts
@@ -18,7 +18,7 @@ pH climbs while the light is on and steps when the pump runs. A chart of pH or
 EC that doesn't show those times leaves the grower guessing which is which.
 
 Two things chart these readings: core's own Sensors screen, and the
-[seedypod/sensors](https://github.com/seedypod/sensors) box, which posts to
+[seedypod/sensorpod](https://github.com/seedypod/sensorpod) box, which posts to
 core (ADR 0033) and also draws its own charts. The box knows nothing about the
 light or the pump. Core does.
 
@@ -245,7 +245,7 @@ reserved.
 2. `GET /api/events`, the OpenAPI entry and `telemetry.events`; tests.
 3. Sensors → Water quality over time.
 4. [Adding a probe](../SENSORS.md) covers the endpoint.
-5. seedypod/sensors reads it and shades its charts, then mark this ADR
+5. seedypod/sensorpod reads it and shades its charts, then mark this ADR
    accepted.
 
 **Authors**: @ng
