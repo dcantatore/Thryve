@@ -30,6 +30,7 @@ This page covers the whole of it: [when to use one](#when-to-use-one),
   request can be a source.
 - **You want the reference device.** [seedypod/sensorpod](https://github.com/seedypod/sensorpod)
   is a standalone pH and EC box that posts here and also works by itself.
+  Its [demo](https://sensorpod.vercel.app) is its page on a made-up tank.
 
 Wire the probe to the unit instead (steps 1 to 4 above) when the Pi's header
 is free and you want the unit to calibrate it, publish it to Home Assistant
@@ -385,7 +386,11 @@ Things particular to the box:
   pump runs by itself. Its row here then says where it is told.
 - It stores conductivity in mS/cm, as the unit does.
 
-The box's own documentation has the rest: its
+The box's own documentation has the rest:
+[Connecting to seedypod](https://github.com/seedypod/sensorpod/blob/dev/docs/seedypod.md),
+the same steps from the box's side with what it shows and its own
+troubleshooting; [Using the page](https://github.com/seedypod/sensorpod/blob/dev/docs/using-the-page.md),
+with calibration; its
 [configuration](https://github.com/seedypod/sensorpod/blob/dev/docs/configuration.md)
 and its [API](https://github.com/seedypod/sensorpod/blob/dev/docs/api.md).
 
