@@ -12,7 +12,8 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/src/components/Search/CommandPalette', () => ({ SidebarSearch: () => <div>Search</div> }))
 
 vi.mock('@/src/utils/trpc', () => {
-  const proc = (p: string) => ({ useQuery: () => ({ data: data.get(p) }) })
+  // A query asked for one sensor answers from `path:sensor` when the test set it.
+  const proc = (p: string) => ({ useQuery: (input?: { sensor?: string }) => ({ data: data.get(`${p}:${input?.sensor}`) ?? data.get(p) }) })
   // Needs you's chore rows carry Done and Skip; their actions are tested with the row (choreItem.test.tsx).
   const mutation = () => ({ mutate: () => {}, isPending: false, isSuccess: false, error: null })
   const router = (prefix: string): unknown => new Proxy({}, {
@@ -105,12 +106,52 @@ describe('Sidebar', () => {
     data.set('system.info', { system: { caps: { sensors: ['ph'] } } })
     data.set('sensors.latest', { ph: { ts: new Date(Date.now() - 60_000).toISOString(), value: 6.1, unit: 'pH', quality: 'good' } })
     render(<Sidebar status={online} />)
-    expect(within(screen.getByText('pH 6.1').closest('a') as HTMLElement).getByTestId('reading-flag').textContent).toBe('stale')
+    expect(within(screen.getByText('6.10').closest('a') as HTMLElement).getByTestId('reading-flag').textContent).toBe('stale')
     cleanup()
     // It reads once a minute, so core holds each reading for three.
     data.set('externalSources.list', [{ revokedAt: null, sensors: ['ph'], freshS: 180 }])
     render(<Sidebar status={online} />)
-    expect(within(screen.getByText('pH 6.1').closest('a') as HTMLElement).queryByTestId('reading-flag')).toBeNull()
+    expect(within(screen.getByText('6.10').closest('a') as HTMLElement).queryByTestId('reading-flag')).toBeNull()
+  })
+
+  it('gives each water-quality quantity its own line, to two places, linking to Sensors', () => {
+    const now = (value: number, unit: string) => ({ ts: new Date().toISOString(), value, unit, quality: 'good' })
+    data.set('system.info', { system: { caps: { sensors: ['ph', 'ec', 'water_temp'] } } })
+    data.set('sensors.latest', { ph: now(7.77, 'pH'), ec: now(3.083, 'mS/cm'), water_temp: now(21.5, '°C') })
+    render(<Sidebar status={online} />)
+    const row = (label: string) => screen.getByText(label).closest('a') as HTMLElement
+    expect(row('pH').getAttribute('href')).toBe('/sensors')
+    expect(within(row('pH')).getByText('7.77')).toBeTruthy()
+    expect(within(row('EC')).getByText('3.08 mS/cm').className).toContain('whitespace-nowrap')
+    expect(within(row('Water temp')).getByText('21.5°C')).toBeTruthy()
+    cleanup()
+    // Only the probe that is fitted gets a line, and one with no reading yet says so.
+    data.set('system.info', { system: { caps: { sensors: ['ec'] } } })
+    data.set('sensors.latest', {})
+    render(<Sidebar status={online} />)
+    expect(screen.queryByText('pH')).toBeNull()
+    expect(within(row('EC')).getByText('—')).toBeTruthy()
+  })
+
+  it('says which way each quantity has gone over the last hour, and nothing on too little history', () => {
+    const now = Date.now()
+    const reading = (value: number, unit: string) => ({ ts: new Date(now).toISOString(), value, unit, quality: 'good' })
+    const over = (minutes: number, from: number, to: number) => [{ ts: new Date(now - minutes * 60_000).toISOString(), value: from }, { ts: new Date(now).toISOString(), value: to }]
+    data.set('system.info', { system: { caps: { sensors: ['ph', 'ec', 'water_temp'] } } })
+    data.set('sensors.latest', { ph: reading(7.77, 'pH'), ec: reading(3.08, 'mS/cm'), water_temp: reading(21.5, '°C') })
+    data.set('telemetry.history:ph', over(50, 7.6, 7.77))
+    data.set('telemetry.history:ec', over(50, 3.2, 3.08))
+    data.set('telemetry.history:water_temp', over(50, 21.4, 21.5))
+    render(<Sidebar status={online} />)
+    const trend = (label: string) => within(screen.getByText(label).closest('a') as HTMLElement).queryByTestId('reading-trend')?.getAttribute('aria-label') ?? null
+    expect([trend('pH'), trend('EC'), trend('Water temp')]).toEqual(['rising', 'falling', 'steady'])
+    cleanup()
+    // Ten minutes of readings isn't a trend, and neither is a history with no reading to go with it.
+    data.set('telemetry.history:ph', over(10, 7.0, 7.77))
+    data.set('sensors.latest', { ph: reading(7.77, 'pH'), water_temp: reading(21.5, '°C') })
+    data.delete('telemetry.history:water_temp')
+    render(<Sidebar status={online} />)
+    expect([trend('pH'), trend('EC'), trend('Water temp')]).toEqual([null, null, null])
   })
 
   it('flags the unit\'s own reading beside a slow source\'s by the unit\'s pace, not the source\'s', () => {
@@ -120,17 +161,17 @@ describe('Sidebar', () => {
     // pH from a source that reads every five minutes; EC from the unit's probe, which went quiet a minute ago.
     data.set('sensors.latest', { ph: minuteOld(6.1, 'pH'), ec: minuteOld(1.4, 'mS/cm') })
     render(<Sidebar status={online} />)
-    const water = () => within(screen.getByText(/^pH 6\.1/).closest('a') as HTMLElement)
-    expect(water().getByTestId('reading-flag').textContent).toBe('stale')
+    const flag = (label: string) => within(screen.getByText(label).closest('a') as HTMLElement).queryByTestId('reading-flag')?.textContent ?? null
+    expect([flag('pH'), flag('EC')]).toEqual([null, 'stale'])
     cleanup()
     data.set('sensors.latest', { ph: minuteOld(6.1, 'pH'), ec: { ...minuteOld(1.4, 'mS/cm'), ts: new Date().toISOString() } })
     render(<Sidebar status={online} />)
-    expect(water().queryByTestId('reading-flag')).toBeNull()
+    expect([flag('pH'), flag('EC')]).toEqual([null, null])
     cleanup()
     // A pH probe fitted on the unit since: the source still owns pH, and the probe's reading is a minute old.
     data.set('devices.list', { sensors: [{ status: 'ready', ids: ['ph'] }], addable: [] })
     render(<Sidebar status={online} />)
-    expect(water().getByTestId('reading-flag').textContent).toBe('stale')
+    expect([flag('pH'), flag('EC')]).toEqual(['stale', null])
   })
 
   it('marks only the row whose sensor stopped reporting, and dates the bottom line by the newest', () => {
@@ -171,14 +212,16 @@ describe('Sidebar', () => {
     expect(screen.getAllByText('—')).toHaveLength(2)
   })
 
-  it('adds a water line for installed water-quality probes only', () => {
+  it('adds a line for each installed water-quality probe only', () => {
     data.set('sensors.latest', { ph: { value: 6.1, unit: 'pH' }, ec: { value: 1.4, unit: 'mS/cm' } })
     data.set('system.info', { system: { caps: { sensors: ['air_temp', 'ph', 'ec'] } } })
     const { rerender } = render(<Sidebar status={online} />)
-    expect(screen.getByText('pH 6.1 · EC 1.4 mS/cm').closest('a')?.getAttribute('href')).toBe('/sensors')
+    expect(screen.getByText('6.10').closest('a')?.getAttribute('href')).toBe('/sensors')
+    expect(screen.getByText('1.40 mS/cm').closest('a')?.getAttribute('href')).toBe('/sensors')
     data.set('system.info', { system: { caps: { sensors: ['air_temp'] } } })
     rerender(<Sidebar status={online} />)
-    expect(screen.queryByText(/^pH /)).toBeNull()
+    expect(screen.queryByText('pH')).toBeNull()
+    expect(screen.queryByText('EC')).toBeNull()
   })
 
   it('lists each pod needing attention, then those ready to harvest as one line', () => {
