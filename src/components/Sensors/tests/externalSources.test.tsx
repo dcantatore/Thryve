@@ -147,6 +147,7 @@ describe('ExternalSources', () => {
     render(<ExternalSources sources={[]} current={{}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Add source' }))
     const add = within(dialog()).getByRole('button', { name: 'Add and show token' }) as HTMLButtonElement
+    expect(within(dialog()).getByRole('link', { name: 'How external sources work' }).getAttribute('href')).toBe(`${EXTERNAL_DOCS}#how-it-works`)
     expect(add.disabled).toBe(true)
     fireEvent.change(nameField(), { target: { value: '   ' } })
     submit()

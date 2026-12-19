@@ -1,5 +1,10 @@
 # Docs update log
 
+## 2026-12-19
+
+- **Creation**: [External sources](EXTERNAL_SOURCES.md), a guide of its own, moved out of Adding a probe and extended: how it works end to end, the Sensors screen's list and dialogs step by step, connecting the seedypod sensors box, and troubleshooting by status and symptom.
+- **Update**: [Adding a probe](SENSORS.md#external-sources) keeps a summary and points there.
+
 ## 2026-12-18
 
 - **Creation**: [ADR 0034](adr/0034-events.md), events for charts: `GET /api/events` answers when the light was on and the pump ran, to a source's token; core records what the light and pump were seen to do (`actuator_events`), and Sensors charts a source's pH and EC with those times shaded. [ADR 0021](adr/0021-sd-card-wear-and-recovery.md#amendment-2026-12-18-the-lights-and-pumps-changes) has the new writer's budget.
