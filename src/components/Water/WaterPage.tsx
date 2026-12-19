@@ -24,6 +24,7 @@ import { useNow } from '@/src/components/System/useNow'
 import { useTankReserve } from './useTankReserve'
 import { YourSchedules } from './YourSchedules'
 import { DryGuardCard } from './DryGuardCard'
+import { WaterQuality } from './WaterQuality'
 import { fmtAmps, guardChip, guards, tripWords } from './dryGuard'
 import { DueChores } from '@/src/components/Care/ChoreItem'
 import { ScheduleTimeline } from '@/src/components/charts/ScheduleTimeline'
@@ -211,6 +212,8 @@ export function WaterPage() {
       <DueChores />
 
       {flat && <TankHistory cutoff={cutoff} />}
+
+      <WaterQuality />
 
       <div className="flex flex-col gap-2.5">
         <h2 className={EYEBROW}>Recent runs</h2>

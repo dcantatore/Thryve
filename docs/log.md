@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- **Update**: [External sources](EXTERNAL_SOURCES.md#see-them-against-the-light-and-the-pump): the water quality chart is on Water too, and the sidebar gives pH and EC a line each with a trend arrow.
 - **Creation**: [External sources](EXTERNAL_SOURCES.md), a guide of its own, moved out of Adding a probe and extended: how it works end to end, the Sensors screen's list and dialogs step by step, connecting the seedypod sensors box, and troubleshooting by status and symptom.
 - **Update**: [Adding a probe](SENSORS.md#external-sources) keeps a summary and points there.
 
