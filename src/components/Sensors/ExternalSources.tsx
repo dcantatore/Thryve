@@ -14,7 +14,7 @@ import { useUnitNow } from './ReadingAge'
 
 export type Source = inferRouterOutputs<AppRouter>['externalSources']['list'][number]
 
-export const EXTERNAL_DOCS = 'https://seedypod.github.io/core/sensors/#external-sources'
+export const EXTERNAL_DOCS = 'https://seedypod.github.io/core/external-sources/'
 const LINK = 'underline decoration-line-2 underline-offset-2 hover:text-fg'
 const ORDER = Object.keys(SENSOR_META) as SensorId[]
 const inOrder = (ids: SensorId[]) => [...ids].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))
@@ -177,6 +177,11 @@ function AddSourceModal({ create, onClose }: { create: ReturnType<typeof trpc.ex
       )}
     >
       <p className="text-sm text-fg-2 text-pretty">Name the device. You get a token for it next, shown once, which it sends with every post.</p>
+      <p className="text-xs text-fg-3 text-pretty">
+        {'You then put the unit\'s address and the token into the device. It posts pH, EC or water temperature by itself from there, and they show here as sensors. '}
+        <a href={`${EXTERNAL_DOCS}#how-it-works`} target="_blank" rel="noopener noreferrer" className={LINK}>How external sources work</a>
+        .
+      </p>
       <NameField
         form={form}
         value={name}
@@ -242,7 +247,7 @@ function TokenModal({ name, token, onClose }: { name: string, token: string, onC
       <Handover label="Token, sent as Authorization: Bearer" value={token} testId="source-token" onCopied={() => setCopied(true)} />
       <p className="text-xs text-fg-3 text-pretty">
         {'Anyone on your network with the token can post as this source. '}
-        <a href={EXTERNAL_DOCS} target="_blank" rel="noopener noreferrer" className={LINK}>What to send</a>
+        <a href={`${EXTERNAL_DOCS}#post-readings`} target="_blank" rel="noopener noreferrer" className={LINK}>What to send</a>
         .
       </p>
       {asking && (
