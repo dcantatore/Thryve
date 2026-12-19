@@ -1,5 +1,5 @@
 import { Link, useLocation } from '@tanstack/react-router'
-import { ArrowUpRight, BookOpen, ChevronDown, ChevronRight, Droplets, FlaskConical, Sun, Thermometer } from 'lucide-react'
+import { ArrowUpRight, BookOpen, ChevronDown, ChevronRight, Droplets, MoveRight, Sun, Thermometer, TrendingDown, TrendingUp } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { orderSummary } from '@/src/components/Analysis/PodOrder'
@@ -12,6 +12,7 @@ import { ageDays, podShown } from '@/src/components/Grow/towerLayout'
 import type { Reading, SensorId } from '@/src/hardware/contract'
 import { formatReading, SENSOR_META, withUnit } from '@/src/lib/sensorMeta'
 import { toDisplay } from '@/src/lib/units'
+import { TREND_BAND, TREND_HOURS, trendOf, type Trend } from '@/src/lib/trend'
 import { checkSummary, STATE_TEXT, worstState } from '@/src/components/System/checkState'
 import { useTankReserve } from '@/src/components/Water/useTankReserve'
 import { trpc } from '@/src/utils/trpc'
@@ -33,14 +34,18 @@ function savedCollapsed(): Set<string> {
   }
 }
 
-/** A system reading with a neutral meter under it, linking to its page; `reserve`, the bottom percent hatched as unusable. */
-function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill = 'bg-meter', reserve = null }: { to: string, icon: typeof Sun, label: string, value: string, pct: number | null, readings?: ReadonlyArray<Reading | undefined>, staleAfterMs?: readonly number[], fill?: string, reserve?: number | null }) {
+const TREND_ICON: Record<Trend, typeof Sun> = { rising: TrendingUp, falling: TrendingDown, steady: MoveRight }
+
+/** A system reading with a neutral meter under it, linking to its page; `reserve`, the bottom percent hatched as unusable; `trend`, which way it has gone, shown before the value. */
+function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill = 'bg-meter', reserve = null, trend = null }: { to: string, icon: typeof Sun, label: string, value: string, pct: number | null, readings?: ReadonlyArray<Reading | undefined>, staleAfterMs?: readonly number[], fill?: string, reserve?: number | null, trend?: Trend | null }) {
+  const TrendIcon = trend && TREND_ICON[trend]
   return (
     <Link to={to} className="flex flex-col gap-1.5 text-fg-2 hover:text-fg">
       <span className="flex items-center gap-1.5">
         <Icon size={14} />
         <span className="flex-1">{label}</span>
-        <span className="text-fg">{value}</span>
+        {TrendIcon && <span role="img" aria-label={trend ?? undefined} title={trend ?? undefined} data-testid="reading-trend" className="text-fg-3"><TrendIcon size={12} aria-hidden /></span>}
+        <span className="whitespace-nowrap text-fg">{value}</span>
       </span>
       {pct !== null && (
         <span className="relative h-[3px] rounded-full bg-line">
@@ -53,6 +58,21 @@ function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill
   )
 }
 
+/** pH to two places and EC to two with its unit, so each fits the sidebar on one line; the rest as everywhere else. */
+function qualityValue(r: Reading | undefined): string {
+  if (r?.unit === 'pH') return r.value.toFixed(2)
+  if (r?.unit === 'mS/cm') return `${r.value.toFixed(2)} mS/cm`
+  return formatReading(r)
+}
+
+/** One water-quality quantity on its own line, with which way it has gone over the last hour. */
+function QualityRow({ id, reading, staleAfterMs }: { id: SensorId, reading: Reading | undefined, staleAfterMs: number }) {
+  // A handful of points is enough for a direction, and they change slowly.
+  const history = trpc.telemetry.history.useQuery({ sensor: id, hours: TREND_HOURS, maxPoints: 12 }, { refetchInterval: 5 * 60_000 })
+  const meta = SENSOR_META[id]
+  return <Meter to="/sensors" icon={meta.icon} label={meta.label} value={qualityValue(reading)} pct={null} readings={[reading]} staleAfterMs={[staleAfterMs]} trend={reading ? trendOf(history.data, TREND_BAND[id]) : null} />
+}
+
 /** Light, tank and air, so they show on every page. */
 function Readings() {
   const light = trpc.light.get.useQuery()
@@ -62,19 +82,18 @@ function Readings() {
   const tank = s.water_level_pct
   const watering = trpc.pump.get.useQuery().data?.on
   const air = [s.air_temp, s.humidity].filter((r): r is Reading => !!r).map(r => toDisplay(r.value, r.unit)).map(r => withUnit(Math.round(r.value), r.unit)).join(' · ')
-  // Water-quality probes are optional, so the line shows only for those installed.
+  // Water-quality probes are optional, so a line shows only for each one installed.
   const system = trpc.system.info.useQuery()
   // The water under the pump cutoff, which the pump won't draw.
   const { cutoff: reserve } = useTankReserve(s)
   const quality = (system.data?.system?.caps.sensors ?? []).filter(id => SENSOR_META[id].group === 'water-quality')
-  const water = quality.map(id => `${SENSOR_META[id].label} ${formatReading(s[id])}`).join(' · ')
   const staleAfter = useStaleAfter()
   return (
     <div className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-active/40 p-3 font-mono text-[11px]">
       <Meter to="/light" icon={Sun} label="Light" value={l ? (l.on ? `${l.level}%` : 'off') : '…'} pct={l ? (l.on ? l.level : 0) : null} />
       <Meter to="/water" icon={Droplets} label={watering ? 'Tank · watering' : 'Tank'} value={tank ? withUnit(tank.value, tank.unit) : '—'} pct={tank ? Number(tank.value) : null} readings={[tank]} fill="bg-tank" reserve={reserve} />
       <Meter to="/sensors" icon={Thermometer} label="Air" value={air || '—'} pct={null} readings={[s.air_temp, s.humidity]} />
-      {water && <Meter to="/sensors" icon={FlaskConical} label="Water" value={water} pct={null} readings={quality.map(id => s[id])} staleAfterMs={quality.map(staleAfter)} />}
+      {quality.map(id => <QualityRow key={id} id={id} reading={s[id]} staleAfterMs={staleAfter(id)} />)}
     </div>
   )
 }
