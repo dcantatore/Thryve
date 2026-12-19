@@ -12,6 +12,7 @@ import { Chart3D, ChartNote, LoadingLine, Pending, staleSince, vizStatus } from 
 import { tankData, type TankMarks } from '@/src/components/charts/viz3d/shape'
 import { hasWebGL } from '@/src/components/Grow/TowerView'
 import type { DryGuard, Reading, SensorId } from '@/src/hardware/contract'
+import { PH_RANGE } from '@/src/care/knowledge'
 import { dayOn } from '@/src/lib/days'
 import { pumpFault } from '@/src/lib/pumpFault'
 import { localTime, systemZone } from '@/src/scheduler/time'
@@ -160,6 +161,7 @@ export function WaterPage() {
                   low={low}
                   warnOnly={!levelStops}
                   current={s.water_level_pct?.value ?? null}
+                  ph={s.ph?.value ?? null}
                   run={p?.on ? { since: p.since } : null}
                   ran={(runs.data ?? []).filter(r => cycles.some(c => c.id === r.scheduleId)).map(r => r.firedAt)}
                   nowMin={nowMin}
@@ -239,13 +241,15 @@ export function WaterPage() {
 const RANGES = [{ value: '24', label: '24h' }, { value: '168', label: '7d' }, { value: '720', label: '30d' }] as const
 type Hours = typeof RANGES[number]['value']
 
-/** The tank's history over a range: levels binned onto an even grid, its top-ups and drain rate, min / avg / max, and the words for them. */
-function useTankHistory(hours: Hours) {
+/** The tank's history over a range: levels binned onto an even grid, its top-ups and drain rate, min / avg / max, and the words for them. With `withPh`, the pH over the same range on the same grid. */
+function useTankHistory(hours: Hours, withPh = false) {
   const h = Number(hours)
+  const phQ = trpc.telemetry.history.useQuery({ sensor: 'ph', hours: h, maxPoints: 300 }, { refetchInterval: 60_000, enabled: withPh })
   const q = trpc.telemetry.history.useQuery({ sensor: 'water_level_pct', hours: h, maxPoints: 300 }, { refetchInterval: 60_000 })
   const raw = (q.data ?? []).map(p => p.value)
+  const points = (rows: typeof q.data) => (rows ?? []).map(p => ({ x: Date.parse(p.ts), y: p.value }))
   // Samples come at uneven times; bin them onto an even grid so the x axis reads as time.
-  const { xs, data } = bin([{ name: 'Tank', points: (q.data ?? []).map(p => ({ x: Date.parse(p.ts), y: p.value })) }], 150)
+  const { xs, data } = bin([{ name: 'Tank', points: points(q.data) }, ...(withPh ? [{ name: 'pH', points: points(phQ.data) }] : [])], 150)
   const values = data[0] ?? []
   const { topUps, dropPerDay } = tankTrend(xs, values)
   const stats = raw.length ? { min: Math.min(...raw), avg: raw.reduce((a, b) => a + b, 0) / raw.length, max: Math.max(...raw) } : null
@@ -263,7 +267,7 @@ function useTankHistory(hours: Hours) {
     `${topUps.length === 0 ? 'No top-ups' : topUps.length === 1 ? 'One top-up' : `${topUps.length} top-ups`} ${h <= 24 ? 'today' : h <= 168 ? 'this week' : 'this month'}`,
     dropPerDay ? `drops about ${dropPerDay}% a day` : null,
   ].filter(Boolean).join(' · ')
-  return { q, h, xs, values, topUps, stats, label, ticks, summary, heroSummary }
+  return { q, h, xs, values, ph: data[1] ?? [], topUps, stats, label, ticks, summary, heroSummary }
 }
 
 /** The level now in big type, and about how much water that is. */
@@ -357,7 +361,7 @@ function RangeTabs({ value, onChange }: { value: Hours, onChange: (v: Hours) => 
  * then the history and the glass on one scale. Without WebGL it calls
  * `onUnavailable`, and the page goes flat.
  */
-function TankBody({ hours, onHours, tank, capacityL, cutoff, low, warnOnly, current, run, ran, nowMin, later, marks, onUnavailable }: {
+function TankBody({ hours, onHours, tank, capacityL, cutoff, low, warnOnly, current, ph, run, ran, nowMin, later, marks, onUnavailable }: {
   hours: Hours
   onHours: (h: Hours) => void
   /** A preset's run times (minutes of the day) shown before it's applied. */
@@ -369,6 +373,8 @@ function TankBody({ hours, onHours, tank, capacityL, cutoff, low, warnOnly, curr
   /** The cutoff only warns: the tank-level guard is off. */
   warnOnly: boolean
   current: number | null
+  /** The water's pH now, where something reads it: it gets a lane under the level. */
+  ph: number | null
   run: { since: string } | null
   /** When scheduled runs fired. */
   ran: string[]
@@ -378,7 +384,7 @@ function TankBody({ hours, onHours, tank, capacityL, cutoff, low, warnOnly, curr
   marks: TankMarks
   onUnavailable: () => void
 }) {
-  const t = useTankHistory(hours)
+  const t = useTankHistory(hours, ph !== null)
   const status = vizStatus([t.q], t.values.length === 0)
   const x0 = t.xs[0] ?? 0
   const x1 = t.xs.at(-1) ?? 0
@@ -401,8 +407,10 @@ function TankBody({ hours, onHours, tank, capacityL, cutoff, low, warnOnly, curr
         runs: ran.map(along),
         // Today's runs still to come only fit the day's own range.
         upcoming: t.h <= 24 ? later.map(m => (m - nowMin) / (1440 - nowMin)) : [],
+        ph: ph === null ? null : { values: t.ph, current: ph, target: PH_RANGE },
       })
     : null
+  const phWords = ph === null ? undefined : `pH ${ph.toFixed(2)}, ${ph > PH_RANGE.max ? 'above' : ph < PH_RANGE.min ? 'below' : 'inside'} its target of ${PH_RANGE.min} to ${PH_RANGE.max}, charted under the level.`
   const before = run ? levelAt(t.q.data ?? [], run.since) : null
   const line = run
     ? (before !== null && current !== null ? `Down ${Math.max(0, Math.round(before - current))}% so far this run` : 'Watering now')
@@ -425,7 +433,7 @@ function TankBody({ hours, onHours, tank, capacityL, cutoff, low, warnOnly, curr
         kind="tank"
         data={scene}
         status={status}
-        label={[`Tank at ${tank ?? '—'}%, and its level over the last ${t.h <= 24 ? 'day' : t.h <= 168 ? 'week' : 'month'}${run ? ', with the pump running' : ''}.`, status === 'ready' ? reserveWords(cutoff) : undefined].filter(Boolean).join(' ')}
+        label={[`Tank at ${tank ?? '—'}%, and its level over the last ${t.h <= 24 ? 'day' : t.h <= 168 ? 'week' : 'month'}${run ? ', with the pump running' : ''}.`, status === 'ready' ? reserveWords(cutoff) : undefined, status === 'ready' ? phWords : undefined].filter(Boolean).join(' ')}
         message={status === 'error' ? `Couldn't load the tank history: ${t.q.error?.message ?? ''}` : 'No tank level recorded in this window.'}
         fallback={null}
         onUnavailable={onUnavailable}

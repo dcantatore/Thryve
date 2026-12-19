@@ -201,7 +201,14 @@ day and steps when the pump runs; the shading shows which is which.
 
 The same chart is at the bottom of **Water**, under **Water quality**, with
 that page's ranges (24h, 7d or 30d), so a watering can be read against what
-it did to the water. It isn't there until a source has posted pH or EC. On
+it did to the water. It isn't there until a source has posted pH or EC.
+
+At the top of **Water**, the tank's chart has a lane for pH under its time
+axis while a pH reading is current: the line over the same hours as the
+level above it, so a top-up or a pump run lines up with what it did to the
+pH, over a band for the target of 5.5 to 6.5. The words beside it give the pH
+now and turn amber when it is above or below that. The lane's scale is fixed
+at 4 to 8; a reading further out sits on its edge. On
 every page, the sidebar has a line for each of pH and EC with an arrow for
 which way it has gone over the last hour: rising, falling, or steady when it
 moved less than 0.05 pH or 0.025 mS/cm. The arrow appears once there are 15

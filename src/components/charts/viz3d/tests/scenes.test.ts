@@ -101,7 +101,7 @@ const TODAY: TodayData = {
   ],
   ticks: DAY_TICKS,
 }
-const TANK: TankData = { levels: ramp(120, i => 0.8 - (i % 40) / 100), topUps: [40 / 119, 80 / 119], cutoff: 0.3, current: 0.4, ticks: ramp(5, k => ({ at: k / 4, label: ['Mon', 'Tue', 'Thu', 'Sat', 'Sun'][k] as string })), marks: { full: 'full · 2 in', now: 'now · 5.1 in', cutoff: 'cutoff 27% · 6.3 in', empty: 'empty · 7.9 in' }, low: false, warnOnly: false, pumping: true, runFrom: 0.9, runs: [0.2, 0.5, 0.8], upcoming: [0.3, 0.7] }
+const TANK: TankData = { levels: ramp(120, i => 0.8 - (i % 40) / 100), topUps: [40 / 119, 80 / 119], cutoff: 0.3, current: 0.4, ticks: ramp(5, k => ({ at: k / 4, label: ['Mon', 'Tue', 'Thu', 'Sat', 'Sun'][k] as string })), marks: { full: 'full · 2 in', now: 'now · 5.1 in', cutoff: 'cutoff 27% · 6.3 in', empty: 'empty · 7.9 in' }, low: false, warnOnly: false, pumping: true, runFrom: 0.9, runs: [0.2, 0.5, 0.8], upcoming: [0.3, 0.7], ph: { values: ramp(120, i => (i > 100 && i < 110 ? Number.NaN : 0.5 + 0.4 * Math.sin(i / 9))), band: [0.375, 0.625], label: 'pH 7.69 · above 5.5–6.5', short: 'pH 7.69', off: true } }
 const LIGHT: LightData = { planned: ramp(97, i => (i > 28 && i < 84 ? 0.9 : 0)), actual: ramp(97, i => (i < 60 ? (i > 28 ? 0.9 : 0) : Number.NaN)), hold: { from: 0.55, until: 0.65 }, now: 0.62, nowLevel: 0.45, nowTime: '14:52', boost: 0.95, ticks: DAY_TICKS }
 const PODS: PodsData = { towers: ['1', '2', '3'].map((l, t) => ({ label: `Tower ${l}`, pods: ramp(10, k => ((t * 10 + k) % 4 === 0 ? null : ((t * 10 + k) % 10) / 10)), slots: ramp(10, k => k * 3 + t + 1) })) }
 const SENSORS: SensorsData = {
@@ -323,6 +323,62 @@ describe('scenes sized by their data', () => {
     advance(700, 3)
     // Three names, three readings and three ticks at most; nothing left over from the eleven.
     expect(visibleSprites()).toBeLessThanOrEqual(9)
+    viz.dispose()
+  })
+})
+
+describe('the tank\'s pH lane', () => {
+  // The target's band is the one plane as wide as the chart.
+  const band = () => {
+    const found: THREE.Mesh[] = []
+    sceneOf().scene.traverse((o) => {
+      if (o instanceof THREE.Mesh && (o.geometry as THREE.PlaneGeometry).parameters?.width === 6.6) found.push(o)
+    })
+    expect(found).toHaveLength(1)
+    return found[0] as THREE.Mesh
+  }
+  const labels = () => {
+    let n = 0
+    sceneOf().scene.traverse((o) => {
+      if (o instanceof THREE.Sprite && o.visible) n++
+    })
+    return n
+  }
+
+  it('draws the target as a band under the floor where the lane puts it, and nothing where no pH is read', () => {
+    const el = sized(900, 2.4)
+    const viz = createTankViz(el, env)
+    viz.setData({ ...TANK, pumping: false, ph: null })
+    advance(16)
+    advance(200, 10)
+    expect(band().visible).toBe(false)
+    const without = labels()
+    viz.setData({ ...TANK, pumping: false })
+    advance(200, 10)
+    const b = band()
+    expect(b.visible).toBe(true)
+    // A quarter of the 0.6-high lane, centred on its middle, all of it under the level's floor.
+    expect(b.scale.y).toBeCloseTo(0.25 * 0.6)
+    expect(b.position.y).toBeCloseTo(-1.45 + 0.3)
+    expect(b.position.y + b.scale.y / 2).toBeLessThan(0)
+    expect(labels()).toBe(without + 1)
+    viz.setData({ ...TANK, pumping: false, ph: null })
+    advance(200, 10)
+    expect(band().visible).toBe(false)
+    expect(labels()).toBe(without)
+    viz.dispose()
+  })
+
+  it('stays hidden while the chart has no data to show', () => {
+    const el = sized(900, 2.4)
+    const viz = createTankViz(el, env)
+    viz.setData(TANK)
+    advance(16)
+    advance(200, 10)
+    expect(band().visible).toBe(true)
+    viz.setState('error')
+    advance(200, 2)
+    expect(band().visible).toBe(false)
     viz.dispose()
   })
 })
