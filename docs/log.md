@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+- **Creation**: [ADR 0036](adr/0036-top-off-detection.md), recognising a top-off in the EC readings: a fall of 8 % (at least 0.1 mS/cm) from the median of the readings before it is logged in the tank log as detected; trends, the feed chore and Autopilot averages of pH and EC wait until the tank has mixed and then count from there. [ADR 0034](adr/0034-events.md#amendment-2026-12-19-the-top-up-kind) is amended: `GET /api/events` serves `top-up`.
+- **Update**: [Feeding](FEEDING.md#top-offs-the-unit-sees-by-itself) covers detected top-offs in the tank log; [Autopilot](AUTOPILOT.md#starter-rules) says pH and EC rules wait through one; [External sources](EXTERNAL_SOURCES.md#see-them-against-the-light-and-the-pump) covers "Top-off detected, settling" on the sidebar and Water, and the `top-up` event kind.
 - **Creation**: [ADR 0035](adr/0035-pump-run-hints.md), telling a source when the pump runs: a device that sends `source.boost_port` in its readings batch gets `POST /api/boost {reason, for_s}` at the address the batch came from when the pump turns on and when a run ends, so it can read faster. Best-effort, LAN-only and off the pump's path. [ADR 0033](adr/0033-external-readings.md#trust) and [ADR 0034](adr/0034-events.md#why-pull-and-why-rest) point to the exception.
 - **Update**: [External sources](EXTERNAL_SOURCES.md#be-told-when-the-pump-runs) covers how a device asks, what arrives and the row's new line; "the unit never contacts the device" now names the exception.
 - **Update**: [External sources](EXTERNAL_SOURCES.md#see-them-against-the-light-and-the-pump): the water quality chart is on Water too, and the sidebar gives pH and EC a line each with a trend arrow.

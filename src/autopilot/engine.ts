@@ -57,6 +57,8 @@ export interface AutopilotDeps {
   clockTrusted?: () => boolean
   clock: () => { nowMinutes: number, dayOfWeek: DayOfWeek, dateKey: string }
   signals: (podSlots: number[]) => Record<string, number>
+  /** Since when (ms) a window over a signal may be read; null holds it, undefined leaves it whole. A top-off does this to pH and EC (ADR 0036). */
+  windowFloor?: (signal: string, lastMin: number, nowMs: number) => number | null | undefined
   loadRules: () => AutomationRule[]
   recordRun: (automationId: number, outcome: RunOutcome, detail: unknown) => void
   disableRule: (automationId: number) => void
@@ -180,7 +182,7 @@ export class AutopilotEngine {
       const { nowMinutes, dayOfWeek, dateKey } = this.d.clock()
 
       for (const rule of active) {
-        const ctx: EvalContext = { signal: k => snapshot[k], windows: this.windows, nowMs: now, nowMinutes, dayOfWeek, dateKey, sustain: this.sustain }
+        const ctx: EvalContext = { signal: k => snapshot[k], windows: this.windows, windowFloor: (k, lastMin) => this.d.windowFloor?.(k, lastMin, now), nowMs: now, nowMinutes, dayOfWeek, dateKey, sustain: this.sustain }
         try {
           recorded = (await this.evaluate(rule, ctx, now)) || recorded
         }

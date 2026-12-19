@@ -301,7 +301,8 @@ export interface TankAction {
   unit: TankUnit | null
   product: string | null
   note: string
-  source: 'user' | 'agent'
+  /** Who logged it; `sensor` for a top-off seen in the EC readings (ADR 0036). */
+  source: 'user' | 'agent' | 'sensor'
   /** When it was logged. */
   createdAt: string
 }

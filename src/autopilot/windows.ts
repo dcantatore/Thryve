@@ -16,11 +16,11 @@ export class WindowStore {
     this.buffers.set(key, buf)
   }
 
-  /** `undefined` when nothing falls in the window, except `count`, which is 0. */
-  aggregate(fn: WindowFn, key: string, lastMin: number, nowMs: number): number | undefined {
+  /** `undefined` when nothing falls in the window, except `count`, which is 0. `sinceMs` cuts the window short: nothing before it counts. */
+  aggregate(fn: WindowFn, key: string, lastMin: number, nowMs: number, sinceMs?: number): number | undefined {
     const buf = this.buffers.get(key)
     if (!buf) return fn === 'count' ? 0 : undefined
-    const cutoff = nowMs - lastMin * 60_000
+    const cutoff = Math.max(nowMs - lastMin * 60_000, sinceMs ?? Number.NEGATIVE_INFINITY)
     const values = buf.filter(s => s.t >= cutoff && s.t <= nowMs).map(s => s.v)
     if (fn === 'count') return values.length
     if (values.length === 0) return undefined

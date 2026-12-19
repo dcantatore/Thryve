@@ -4,7 +4,7 @@ title: "External sources"
 description: "Readings from a device off the unit: what an external source is, the Sensors screen's list and dialogs step by step, how a device posts pH, EC and water temperature with its token, how long a reading counts, the chart against the light and pump, connecting the seedypod sensors box, and what to check when nothing arrives."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-19T04:30:00+00:00"}
-sources: [{"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "/adr/0035-pump-run-hints.md", "title": "ADR 0035: Telling a source when the pump runs"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "src/components/Sensors/ExternalSources.tsx: the External sources list and its dialogs"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/hardware/readings.ts", "title": "src/hardware/readings.ts: how a posted batch is checked and taken"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/docs/configuration.md", "title": "seedypod/sensors: configuration, the [[publishers]] and [[events]] blocks"}]
+sources: [{"resource": "/adr/0033-external-readings.md", "title": "ADR 0033: Readings from external sources"}, {"resource": "/adr/0034-events.md", "title": "ADR 0034: Events for charts"}, {"resource": "/adr/0035-pump-run-hints.md", "title": "ADR 0035: Telling a source when the pump runs"}, {"resource": "/adr/0036-top-off-detection.md", "title": "ADR 0036: Recognising a top-off in the EC readings"}, {"resource": "https://github.com/seedypod/sensors", "title": "seedypod/sensors: the standalone pH and EC box"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "src/components/Sensors/ExternalSources.tsx: the External sources list and its dialogs"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/hardware/readings.ts", "title": "src/hardware/readings.ts: how a posted batch is checked and taken"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/docs/configuration.md", "title": "seedypod/sensors: configuration, the [[publishers]] and [[events]] blocks"}]
 ---
 
 # External sources
@@ -207,6 +207,15 @@ which way it has gone over the last hour: rising, falling, or steady when it
 moved less than 0.05 pH or 0.025 mS/cm. The arrow appears once there are 15
 minutes of readings.
 
+**A top-off isn't a trend.** When plain water goes in, EC falls in a step.
+The unit recognises a fall of 8 % (at least 0.1 mS/cm) from the readings just
+before it, and while the tank mixes the pH and EC lines say "Top-off
+detected, settling" in place of the arrow. Water says so above the chart,
+with the EC before and after. Once the readings have held steady for 10
+minutes (45 at most), the arrow comes back, measured from there and never
+across the step. The top-off goes into the tank log by itself, marked
+**detected** ([Feeding](FEEDING.md#top-offs-the-unit-sees-by-itself)).
+
 The shading is what the unit saw the light and pump do, not what the schedule
 said. So:
 
@@ -246,13 +255,15 @@ curl 'http://seedypod.local/api/events?from=2026-12-17T20:00:00Z&to=2026-12-18T2
 | Field | |
 |---|---|
 | `from`, `to` | Required. RFC 3339 with an offset (`Z` or `+01:00`), `from` before `to`, at most 400 days apart. |
-| `kinds` | Optional, comma-separated: `light`, `pump`. Left out or empty, every kind. A kind the unit doesn't have returns nothing and is left out of `kinds` in the answer. |
+| `kinds` | Optional, comma-separated: `light`, `pump`, `top-up`. Left out or empty, every kind. A kind the unit doesn't have returns nothing and is left out of `kinds` in the answer. |
 | `events[].start`, `end` | The event's own times, not clipped to the window. `end` is `null` while it is still going. |
 | `events[].level` | The light's brightness, 0 to 1. A brightness change ends one event and starts the next. |
+| `events[].label` | On a `top-up`: `detected` when the EC readings showed it, `logged` when someone entered it in the tank log. |
 | `truncated` | `true` when there were more than 2,000 events and the oldest were dropped. |
 
-Every event that overlaps the window is returned, ordered by `start`. Ignore
-kinds you don't know: `dose` and `top-up` are reserved. Over 2,000 events
+Every event that overlaps the window is returned, ordered by `start`. A
+`top-up` is a top-off from the tank log and has no length: its `end` is its
+`start`. Ignore kinds you don't know: `dose` is reserved. Over 2,000 events
 (about 7 weeks of a light that ramps at sunrise and sunset), the unit first
 joins each on-period's brightness steps into one event at its mean level, and
 only drops the oldest if that is still too many.

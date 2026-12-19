@@ -1,7 +1,8 @@
 /**
  * Events (ADR 0034): when the grow light was on and when the pump ran, as
  * intervals a chart shades behind its lines. `GET /api/events` and core's own
- * charts both read them here.
+ * charts both read them here. A top-off is an event too, of one instant: each
+ * one in the tank log, logged by a person or seen in the EC readings (ADR 0036).
  *
  * They come from the record of what the actuators were seen to do
  * (`actuator_events`, which the Recorder writes), never from the schedule.
@@ -13,8 +14,8 @@ import { Reading } from '../hardware/contract'
 import type { ActuatorEvent, RecordedActuator, Store } from '../store/types'
 import { FULL_RESOLUTION_DAYS } from './retention'
 
-/** The kinds this server has. `dose` and `top-up` are reserved by the contract. */
-export const EVENT_KINDS = ['light', 'pump'] as const
+/** The kinds this server has. `dose` is reserved by the contract. */
+export const EVENT_KINDS = ['light', 'pump', 'top-up'] as const
 export type EventKind = typeof EVENT_KINDS[number]
 
 /** The longest window one request may ask for. */
@@ -87,7 +88,7 @@ export function parseEventsQuery(q: { from?: string, to?: string, kinds?: string
  * one and closes the one before it (a brightness change is two events); a row
  * at 0 or with no level closes it. One still open after the last row is still going.
  */
-export function intervals(kind: EventKind, rows: ActuatorEvent[]): PodEvent[] {
+export function intervals(kind: RecordedActuator, rows: ActuatorEvent[]): PodEvent[] {
   const out: PodEvent[] = []
   let open: { start: string, level: number } | null = null
   const close = (end: string | null) => {
@@ -176,7 +177,16 @@ async function rowsOf(d: EventsDeps, actuator: RecordedActuator, from: number, t
   return { rows, truncated: false }
 }
 
+/** The tank log's top-offs in [from, to), oldest first: each an instant, labelled by whether a sensor saw it or someone logged it. */
+function topUps(d: EventsDeps, from: Date, to: Date): { events: PodEvent[], truncated: boolean } {
+  const rows = d.store.tankActions.list({ kind: 'top_off', limit: MAX_EVENTS + 1 })
+  const events = rows.filter(a => a.ts >= from.toISOString() && a.ts < to.toISOString()).reverse()
+    .map(a => ({ kind: 'top-up', start: a.ts, end: a.ts, label: a.source === 'sensor' ? 'detected' : 'logged' }))
+  return { events, truncated: rows.length > MAX_EVENTS }
+}
+
 async function eventsOf(d: EventsDeps, kind: EventKind, from: Date, to: Date): Promise<{ events: PodEvent[], truncated: boolean }> {
+  if (kind === 'top-up') return topUps(d, from, to)
   const { rows, truncated } = await rowsOf(d, kind, from.getTime(), to.getTime())
   const recorded = { events: intervals(kind, rows), truncated }
   if (kind !== 'pump' || recorded.truncated) return recorded
@@ -232,7 +242,8 @@ export async function eventsBetween(d: EventsDeps, w: EventsWindow): Promise<Eve
   for (const kind of w.kinds) {
     const got = await eventsOf(d, kind, w.from, w.to)
     truncated ||= got.truncated
-    byKind.push(got.events.filter(e => e.start < to && (e.end === null || e.end > from)))
+    // One that starts inside the window overlaps it, though an instant has no length to overlap with.
+    byKind.push(got.events.filter(e => e.start < to && (e.end === null || e.end > from || e.start >= from)))
   }
   const over = byKind.reduce((n, es) => n + es.length, 0) > MAX_EVENTS
   let events = byKind.flatMap((es, i) => (over && w.kinds[i] === 'light' ? mergeSteps(es) : es))

@@ -57,6 +57,7 @@ export function TankLog() {
               {a.note.trim() && a.kind !== 'other' && <span className="text-[12px] text-fg-3">{a.note}</span>}
             </span>
             {a.source === 'agent' && <span className="font-mono text-[10px] uppercase text-fg-3">agent</span>}
+            {a.source === 'sensor' && <span className="font-mono text-[10px] uppercase text-fg-3" title="Seen in the EC readings, not logged by a person">detected</span>}
             <span className="min-w-[120px] text-right font-mono text-[12px] text-fg-3">{fmtWhen(new Date(a.ts), now)}</span>
             <GhostIcon icon={Trash2} label={`Remove ${describeAction(a)}`} className="text-fg-3" onClick={() => remove.mutate({ id: a.id })} />
           </div>

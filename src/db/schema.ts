@@ -378,7 +378,8 @@ export const tankActions = sqliteTable('tank_actions', {
   unit: text({ enum: ['tsp', 'tbsp', 'mL', 'L', 'gal', 'g'] }),
   product: text(),
   note: text().notNull().default(''),
-  source: text({ enum: ['user', 'agent'] }).notNull().default('user'),
+  /** `sensor`: a top-off seen in the EC readings (ADR 0036), which nobody logged. */
+  source: text({ enum: ['user', 'agent', 'sensor'] }).notNull().default('user'),
   createdAt: text().notNull(),
 }, t => [index('tank_actions_ts').on(t.ts)])
 

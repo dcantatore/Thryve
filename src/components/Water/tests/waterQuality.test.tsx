@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WaterQuality } from '../WaterQuality'
+import { topOffLine, WaterQuality } from '../WaterQuality'
 
 const { data } = vi.hoisted(() => ({ data: new Map<string, unknown>() }))
 vi.mock('@/src/utils/trpc', () => ({
   trpc: {
     devices: { list: { useQuery: () => ({ data: data.get('devices') }) } },
     externalSources: { list: { useQuery: () => ({ data: data.get('sources') }) } },
+    tank: { topOff: { useQuery: () => ({ data: data.get('topOff') }) } },
   },
 }))
 vi.mock('@/src/components/Sensors/WaterQualityHistory', () => ({
@@ -30,6 +31,23 @@ describe('WaterQuality', () => {
     expect(screen.getByTestId('history').textContent).toBe('ph,ec over 24h')
     fireEvent.click(screen.getByRole('tab', { name: '7d' }))
     expect(screen.getByTestId('history').textContent).toBe('ph,ec over 168h')
+  })
+
+  it('says a top-off was detected and is settling, then where it settled, and nothing without one', () => {
+    data.set('devices', { sensors: [], addable: [] })
+    data.set('sources', [box(['ph', 'ec'])])
+    const { rerender } = render(<WaterQuality />)
+    expect(screen.queryByTestId('top-off')).toBeNull()
+    const now = new Date()
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 2).toISOString()
+    const settledAt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 14).toISOString()
+    data.set('topOff', { at, before: 3.07, after: 2.5, settledAt: null })
+    rerender(<WaterQuality />)
+    expect(screen.getByTestId('top-off').textContent).toBe('Top-off detected, settling. Today 00:02: EC 3.07 → 2.50 mS/cm so far. No trend or alert is taken from pH or EC until the tank has mixed.')
+    data.set('topOff', { at, before: 3.07, after: 2.52, settledAt })
+    rerender(<WaterQuality />)
+    expect(screen.getByTestId('top-off').textContent).toBe('Top-off detected. Today 00:02: EC 3.07 → 2.52 mS/cm, settled by Today 00:14. Trends and averages of pH and EC count from there.')
+    expect(topOffLine({ at, before: 1, after: 0.9, settledAt: null }, now)).toMatch(/^Top-off detected, settling\. Today 00:02: EC 1\.00 → 0\.90 mS\/cm so far\./)
   })
 
   it('keeps the chart of a source that was revoked, and charts only what was posted', () => {

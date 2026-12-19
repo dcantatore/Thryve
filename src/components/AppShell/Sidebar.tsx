@@ -1,5 +1,5 @@
 import { Link, useLocation } from '@tanstack/react-router'
-import { ArrowUpRight, BookOpen, ChevronDown, ChevronRight, Droplets, MoveRight, Sun, Thermometer, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowUpRight, BookOpen, ChevronDown, ChevronRight, Droplets, MoveRight, Sun, Thermometer, TrendingDown, TrendingUp, Waves } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { orderSummary } from '@/src/components/Analysis/PodOrder'
@@ -36,14 +36,18 @@ function savedCollapsed(): Set<string> {
 
 const TREND_ICON: Record<Trend, typeof Sun> = { rising: TrendingUp, falling: TrendingDown, steady: MoveRight }
 
-/** A system reading with a neutral meter under it, linking to its page; `reserve`, the bottom percent hatched as unusable; `trend`, which way it has gone, shown before the value. */
-function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill = 'bg-meter', reserve = null, trend = null }: { to: string, icon: typeof Sun, label: string, value: string, pct: number | null, readings?: ReadonlyArray<Reading | undefined>, staleAfterMs?: readonly number[], fill?: string, reserve?: number | null, trend?: Trend | null }) {
+/** What stands where a trend would while the tank mixes after a top-off (ADR 0036). */
+export const SETTLING = 'Top-off detected, settling'
+
+/** A system reading with a neutral meter under it, linking to its page; `reserve`, the bottom percent hatched as unusable; `trend`, which way it has gone, shown before the value; `settling`, that a top-off has it moving, shown there instead. */
+function Meter({ to, icon: Icon, label, value, pct, readings, staleAfterMs, fill = 'bg-meter', reserve = null, trend = null, settling = false }: { to: string, icon: typeof Sun, label: string, value: string, pct: number | null, readings?: ReadonlyArray<Reading | undefined>, staleAfterMs?: readonly number[], fill?: string, reserve?: number | null, trend?: Trend | null, settling?: boolean }) {
   const TrendIcon = trend && TREND_ICON[trend]
   return (
     <Link to={to} className="flex flex-col gap-1.5 text-fg-2 hover:text-fg">
       <span className="flex items-center gap-1.5">
         <Icon size={14} />
         <span className="flex-1">{label}</span>
+        {settling && <span role="img" aria-label={SETTLING} title={SETTLING} data-testid="reading-settling" className="text-fg-3"><Waves size={12} aria-hidden /></span>}
         {TrendIcon && <span role="img" aria-label={trend ?? undefined} title={trend ?? undefined} data-testid="reading-trend" className="text-fg-3"><TrendIcon size={12} aria-hidden /></span>}
         <span className="whitespace-nowrap text-fg">{value}</span>
       </span>
@@ -70,7 +74,13 @@ function QualityRow({ id, reading, staleAfterMs }: { id: SensorId, reading: Read
   // A handful of points is enough for a direction, and they change slowly.
   const history = trpc.telemetry.history.useQuery({ sensor: id, hours: TREND_HOURS, maxPoints: 12 }, { refetchInterval: 5 * 60_000 })
   const meta = SENSOR_META[id]
-  return <Meter to="/sensors" icon={meta.icon} label={meta.label} value={qualityValue(reading)} pct={null} readings={[reading]} staleAfterMs={[staleAfterMs]} trend={reading ? trendOf(history.data, TREND_BAND[id]) : null} />
+  // A top-off steps pH and EC: no trend while the tank mixes, and after that only from where it settled, never across the step.
+  const stepped = id === 'ph' || id === 'ec'
+  const topOff = trpc.tank.topOff.useQuery(undefined, { enabled: stepped, refetchInterval: 60_000 }).data
+  const settled = stepped && topOff ? topOff.settledAt : undefined
+  const settling = settled === null
+  const points = settled ? history.data?.filter(p => Date.parse(p.ts) >= Date.parse(settled)) : history.data
+  return <Meter to="/sensors" icon={meta.icon} label={meta.label} value={qualityValue(reading)} pct={null} readings={[reading]} staleAfterMs={[staleAfterMs]} trend={reading && !settling ? trendOf(points, TREND_BAND[id]) : null} settling={!!reading && settling} />
 }
 
 /** Light, tank and air, so they show on every page. */

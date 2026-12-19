@@ -8,6 +8,7 @@ import type { ActuatorCommand, ActuatorId } from '../hardware/contract'
 import type { HalClient } from '../hardware/types'
 import type { EventBus } from '../lib/eventBus'
 import { localTime } from '../scheduler/time'
+import { topOffFloor } from '../care/topOff'
 import type { Store } from '../store/types'
 import { ActionRefused, AutopilotEngine } from './engine'
 import { liveSignals } from './signals'
@@ -16,6 +17,9 @@ import type { DayOfWeek } from './types'
 export const DAYS: DayOfWeek[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 /** Runs older than this are pruned (checked hourly). */
 const RUN_RETENTION_DAYS = 30
+
+/** The signals a top-off steps (ADR 0036). */
+const TOP_OFF_SIGNALS = new Set(['sensor.ph', 'sensor.ec'])
 
 export function noticeKind(ruleId: number): string {
   return `autopilot_${ruleId}`
@@ -46,6 +50,8 @@ export function createAutopilot(o: { hal: HalClient, store: Store, events: Event
       return { nowMinutes: lt.minute, dayOfWeek: DAYS[lt.weekday] ?? 'monday', dateKey: lt.date }
     },
     signals: slots => liveSignals(o.hal.snapshot(), o.store, now(), slots),
+    // An average across a top-off is of two different tanks: it waits for the new one to settle, then reads only that.
+    windowFloor: (signal, lastMin, nowMs) => (TOP_OFF_SIGNALS.has(signal) ? topOffFloor(o.store, new Date(nowMs), lastMin * 60_000) : undefined),
     loadRules: () => o.store.automations.list(),
     recordRun: (automationId, outcome, detail) => {
       const ts = now()

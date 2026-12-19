@@ -88,15 +88,15 @@ describe('parseEventsQuery', () => {
   const from = at(0)
   const to = at(DAY)
   it('takes a window with offsets and the kinds it has', () => {
-    expect(parseEventsQuery({ from, to })).toEqual({ from: new Date(from), to: new Date(to), kinds: ['light', 'pump'] })
+    expect(parseEventsQuery({ from, to })).toEqual({ from: new Date(from), to: new Date(to), kinds: ['light', 'pump', 'top-up'] })
     expect(parseEventsQuery({ from: '2026-12-18T08:00:00+02:00', to: '2026-12-18T07:00:00Z' })).toMatchObject({ from: new Date(T0) })
     expect(parseEventsQuery({ from, to, kinds: 'pump' })).toMatchObject({ kinds: ['pump'] })
     // In the server's order whatever order they were asked in; unknown ones answer nothing.
-    expect(parseEventsQuery({ from, to, kinds: 'pump, dose,light,top-up' })).toMatchObject({ kinds: ['light', 'pump'] })
+    expect(parseEventsQuery({ from, to, kinds: 'top-up,pump, dose,light' })).toMatchObject({ kinds: ['light', 'pump', 'top-up'] })
     expect(parseEventsQuery({ from, to, kinds: 'dose' })).toMatchObject({ kinds: [] })
     // Empty is the same as left out.
-    expect(parseEventsQuery({ from, to, kinds: '' })).toMatchObject({ kinds: ['light', 'pump'] })
-    expect(parseEventsQuery({ from, to, kinds: ' , ' })).toMatchObject({ kinds: ['light', 'pump'] })
+    expect(parseEventsQuery({ from, to, kinds: '' })).toMatchObject({ kinds: ['light', 'pump', 'top-up'] })
+    expect(parseEventsQuery({ from, to, kinds: ' , ' })).toMatchObject({ kinds: ['light', 'pump', 'top-up'] })
   })
 
   it('says what is wrong with a window', () => {
@@ -106,7 +106,7 @@ describe('parseEventsQuery', () => {
     expect(parseEventsQuery({ from, to: 'tomorrow' })).toMatch(/^to must be an RFC 3339 time with an offset/)
     expect(parseEventsQuery({ from, to: from })).toBe('from must be before to')
     expect(parseEventsQuery({ from: to, to: from })).toBe('from must be before to')
-    expect(parseEventsQuery({ from, to: at(MAX_SPAN_DAYS * DAY) })).toMatchObject({ kinds: ['light', 'pump'] })
+    expect(parseEventsQuery({ from, to: at(MAX_SPAN_DAYS * DAY) })).toMatchObject({ kinds: ['light', 'pump', 'top-up'] })
     expect(parseEventsQuery({ from, to: at(MAX_SPAN_DAYS * DAY + 1000) })).toBe('the window is over 400 days; ask for less')
   })
 })
@@ -114,11 +114,42 @@ describe('parseEventsQuery', () => {
 for (const [name, make] of [['MemoryStore', () => new MemoryStore()], ['SqliteStore', () => new SqliteStore({ url: ':memory:' })]] as Array<[string, () => Store]>) {
   describe(`eventsBetween on ${name}`, () => {
     const now = () => new Date(T0 + 2 * DAY)
-    const all = (store: Store, from: number, to: number, kinds: Array<'light' | 'pump'> = ['light', 'pump']) => eventsBetween({ store, now }, { from: new Date(T0 + from), to: new Date(T0 + to), kinds })
+    const all = (store: Store, from: number, to: number, kinds: Array<'light' | 'pump' | 'top-up'> = ['light', 'pump']) => eventsBetween({ store, now }, { from: new Date(T0 + from), to: new Date(T0 + to), kinds })
     /** A sample a minute of pump current: 1 A through each run, 0 otherwise. */
     const current = (store: Store, from: number, to: number, runs: Array<[number, number]>) => {
       for (let t = from; t < to; t += MIN) store.telemetry.add([{ ts: at(t + 20_000), sensor: 'pump_a', value: runs.some(([a, b]) => t + 20_000 >= a && t + 20_000 < b) ? 1 : 0.01 }])
     }
+
+    it('answers the tank log\'s top-offs as instants, saying which a sensor saw and which someone logged', async () => {
+      const store = make()
+      const topOff = (ms: number, source: 'user' | 'agent' | 'sensor', kind: 'top_off' | 'refresh' | 'feed' = 'top_off') => store.tankActions.add({ ts: at(ms), kind, amount: null, unit: null, product: null, note: '', source }, at(ms))
+      topOff(-MIN, 'user')
+      topOff(0, 'sensor')
+      topOff(2 * HOUR, 'user')
+      topOff(3 * HOUR, 'agent')
+      // Other things done to the tank aren't top-offs, and the window's end is outside it.
+      topOff(4 * HOUR, 'user', 'refresh')
+      topOff(5 * HOUR, 'user', 'feed')
+      topOff(DAY, 'sensor')
+      store.actuatorEvents.add(pump(2 * HOUR, 100))
+      store.actuatorEvents.add(pump(2 * HOUR + 5 * MIN, 0))
+      expect(await all(store, 0, DAY, ['pump', 'top-up'])).toEqual({
+        from: at(0),
+        to: at(DAY),
+        kinds: ['pump', 'top-up'],
+        events: [
+          // One at the window's first instant is in it.
+          { kind: 'top-up', start: at(0), end: at(0), label: 'detected' },
+          { kind: 'pump', start: at(2 * HOUR), end: at(2 * HOUR + 5 * MIN) },
+          { kind: 'top-up', start: at(2 * HOUR), end: at(2 * HOUR), label: 'logged' },
+          { kind: 'top-up', start: at(3 * HOUR), end: at(3 * HOUR), label: 'logged' },
+        ],
+        truncated: false,
+      })
+      expect((await all(store, DAY, 2 * DAY, ['top-up'])).events).toEqual([{ kind: 'top-up', start: at(DAY), end: at(DAY), label: 'detected' }])
+      expect((await all(store, 0, DAY)).events.map(e => e.kind)).toEqual(['pump'])
+      expect((await all(store, 0, DAY, ['top-up'])).truncated).toBe(false)
+    })
 
     it('answers events that overlap the window with their own bounds, by start and then kind', async () => {
       const store = make()
@@ -307,7 +338,7 @@ describe('GET /api/events', () => {
     expect(await r.json()).toEqual({
       from: at(0),
       to: at(DAY),
-      kinds: ['light', 'pump'],
+      kinds: ['light', 'pump', 'top-up'],
       events: [
         // Ended where core stopped knowing at 2h; seen on again at 3h.
         { kind: 'light', start: at(-HOUR), end: at(2 * HOUR), level: 0.8 },
@@ -329,7 +360,10 @@ describe('GET /api/events', () => {
     const mixed = await (await u.get(u.token, `${u.window}&kinds=dose,light`)).json() as EventsReply
     expect(mixed.kinds).toEqual(['light'])
     expect(mixed.events).toHaveLength(3)
-    const unknown = await u.get(u.token, `${u.window}&kinds=dose,top-up`)
+    u.store.tankActions.add({ ts: at(6 * HOUR), kind: 'top_off', amount: null, unit: null, product: null, note: 'EC 3.07 → 2.50 mS/cm', source: 'sensor' }, at(6 * HOUR))
+    const topUps = await (await u.get(u.token, `${u.window}&kinds=top-up`)).json() as EventsReply
+    expect(topUps).toMatchObject({ kinds: ['top-up'], events: [{ kind: 'top-up', start: at(6 * HOUR), end: at(6 * HOUR), label: 'detected' }] })
+    const unknown = await u.get(u.token, `${u.window}&kinds=dose,drain`)
     expect(unknown.status).toBe(200)
     expect(await unknown.json()).toEqual({ from: at(0), to: at(DAY), kinds: [], events: [], truncated: false })
     await u.core.stop()
