@@ -28,11 +28,11 @@ test('sensors: add a pH probe, calibrate it, remove it', async ({ page }) => {
   await expect(page.getByText(/holds 1 point/)).toBeVisible()
   await page.getByRole('button', { name: 'Done' }).click()
   // The sidebar's readings gain a water line for the probe.
-  await expect(page.getByRole('complementary').getByText(/^pH /)).toBeVisible()
+  await expect(page.getByRole('complementary').getByText('pH', { exact: true })).toBeVisible()
 
   await page.goto('/sensors')
   await page.getByRole('button', { name: 'Remove' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
   await expect(page.getByText('added', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('complementary').getByText(/^pH /)).toHaveCount(0)
+  await expect(page.getByRole('complementary').getByText('pH', { exact: true })).toHaveCount(0)
 })
