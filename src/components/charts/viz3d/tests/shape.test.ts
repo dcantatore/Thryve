@@ -124,6 +124,23 @@ describe('tankData', () => {
     expect(tankData({ levels: [], topUps: [], cutoffPct: null, currentPct: null, ticks: [], marks }).current).toBeNull()
     expect(tankData({ levels: [5], topUps: [0], cutoffPct: null, currentPct: 120, ticks: [], marks })).toMatchObject({ current: 1, topUps: [0] })
   })
+
+  it('puts pH on a scale of its target and a margin either side, and says where it stands', () => {
+    const target = { min: 5.5, max: 6.5 }
+    const base = { levels: [1, 2], topUps: [], cutoffPct: null, currentPct: null, ticks: [], marks }
+    expect(tankData(base).ph).toBeNull()
+    expect(tankData({ ...base, ph: null }).ph).toBeNull()
+    const above = tankData({ ...base, ph: { values: [4, 6, NaN_, 12.5, 0.3], current: 7.689, target } }).ph
+    // 4 to 8: a reading past either end sits on the edge.
+    expect(above?.values).toEqual([0, 0.5, NaN_, 1, 0])
+    expect(above?.band).toEqual([0.375, 0.625])
+    expect(above).toMatchObject({ label: 'pH 7.69 · above 5.5–6.5', short: 'pH 7.69', off: true })
+    expect(tankData({ ...base, ph: { values: [6], current: 5.2, target } }).ph).toMatchObject({ label: 'pH 5.20 · below 5.5–6.5', off: true })
+    expect(tankData({ ...base, ph: { values: [6], current: 6.5, target } }).ph).toMatchObject({ label: 'pH 6.50 · target 5.5–6.5', off: false })
+    // No reading now: the newest one charted stands in; with none at all there's no lane.
+    expect(tankData({ ...base, ph: { values: [6.1, NaN_], current: null, target } }).ph?.short).toBe('pH 6.10')
+    expect(tankData({ ...base, ph: { values: [NaN_], current: null, target } }).ph).toBeNull()
+  })
 })
 
 describe('lightData', () => {

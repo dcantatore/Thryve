@@ -18,11 +18,11 @@ vi.mock('@/src/components/charts/viz3d/Chart3D', async (orig) => {
   const { useEffect } = await import('react')
   return {
     ...real,
-    Chart3D: ({ status, data, label, onUnavailable }: { status: string, label: string, data: { marks: { now: string, cutoff: string | null }, low: boolean, pumping: boolean, topUps: number[], runs: number[], upcoming: number[] } | null, onUnavailable?: () => void }) => {
+    Chart3D: ({ status, data, label, onUnavailable }: { status: string, label: string, data: { marks: { now: string, cutoff: string | null }, low: boolean, pumping: boolean, topUps: number[], runs: number[], upcoming: number[], ph: { label: string } | null } | null, onUnavailable?: () => void }) => {
       useEffect(() => {
         if (hero.fail) onUnavailable?.()
       }, [onUnavailable])
-      return <div data-testid="tank-3d" data-state={status} data-low={data ? String(data.low) : undefined} aria-label={label}>{data && `${data.marks.now} · ${data.marks.cutoff} · ${data.topUps.length} top-up · ${data.pumping ? 'pumping' : 'still'} · ran ${data.runs.map(r => r.toFixed(2)).join(',')} · later ${data.upcoming.map(r => r.toFixed(2)).join(',')}`}</div>
+      return <div data-testid="tank-3d" data-state={status} data-low={data ? String(data.low) : undefined} data-ph={data?.ph?.label} aria-label={label}>{data && `${data.marks.now} · ${data.marks.cutoff} · ${data.topUps.length} top-up · ${data.pumping ? 'pumping' : 'still'} · ran ${data.runs.map(r => r.toFixed(2)).join(',')} · later ${data.upcoming.map(r => r.toFixed(2)).join(',')}`}</div>
     },
   }
 })
@@ -613,6 +613,18 @@ describe('WaterPage with WebGL: the tank hero', () => {
     render(<WaterPage />)
     expect(screen.getByTestId('tank-3d').getAttribute('data-low')).toBe('true')
     expect(screen.getByTestId('tank-in-reserve')).toBeTruthy()
+  })
+
+  it('gives pH a lane under the level where something reads it, and none where nothing does', () => {
+    render(<WaterPage />)
+    expect(screen.getByTestId('tank-3d').getAttribute('data-ph')).toBeNull()
+    expect(screen.getByTestId('tank-3d').getAttribute('aria-label')).not.toMatch(/pH/)
+    cleanup()
+    data.set('sensors', { ...(data.get('sensors') as object), ph: { value: 7.689, unit: 'pH' } })
+    render(<WaterPage />)
+    expect(screen.getByTestId('tank-3d').getAttribute('data-ph')).toBe('pH 7.69 · above 5.5–6.5')
+    expect(screen.getByTestId('tank-3d').getAttribute('aria-label')).toMatch(/pH 7\.69, above its target of 5\.5 to 6\.5, charted under the level\.$/)
+    expect(calls.history).toHaveBeenCalledWith({ sensor: 'ph', hours: 168, maxPoints: 300 })
   })
 
   it('goes back to the flat meter and history chart when the 3D tank can\'t run', () => {

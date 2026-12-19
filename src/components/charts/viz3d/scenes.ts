@@ -127,7 +127,8 @@ export function hatch(x0: number, x1: number, y0: number, y1: number, step: numb
   return out
 }
 
-export const TANK_SPEC: BaseSpec = { need: 11.4, camera: { position: [0.05, 4.1, 11.6], target: [0.05, 0.95, 0] }, bounds: [[-5.2, -0.4, -0.75], [4, 2.85, 0.75]] }
+// The bounds reach down past the pH lane, drawn or not.
+export const TANK_SPEC: BaseSpec = { need: 11.4, camera: { position: [0.05, 4.1, 11.6], target: [0.05, 0.95, 0] }, bounds: [[-5.2, -1.5, -0.75], [4, 2.85, 0.75]] }
 /** Below this card width the tank's scale drops the depths from its words. */
 const NARROW_PX = 560
 
@@ -141,7 +142,9 @@ const NARROW_PX = 560
  * is a blue tail into the glass, the last x label turns blue, and bubbles rise.
  * The water under the cutoff, which the pump won't draw, is hatched across
  * the chart and right round the glass; at or under it, the water
- * dims and "now" turns amber.
+ * dims and "now" turns amber. Where something reads the water's pH, it runs
+ * in a lane of its own under the time axis, over a band for its target, so
+ * a top-up or a run lines up with what it did to the water.
  */
 export function createTankViz(container: HTMLElement, env?: Env): Viz<TankData> {
   const x0 = -5.2
@@ -158,6 +161,19 @@ export function createTankViz(container: HTMLElement, env?: Env): Viz<TankData> 
   base.segments([[[x0, H / 2, -0.02], [x0 + W, H / 2, -0.02]], [[x0, H, -0.02], [x0 + W, H, -0.02]]], 'grid')
   const ticks = axis(base, { x0, width: W, y: -0.05, z: 0.7, size: 0.19 })
   let tickLabels: Tick[] = []
+  // pH under the time axis, in the level's plane so the two stay in step however the chart is turned: its target as a band, the line, and where it stands in words.
+  const PH_Y = -1.45
+  const PH_H = 0.6
+  const ph = ribbon(base, { x0, width: W, z: 0, height: PH_H, ink: 'ph', n: 120, fill: 0.12 })
+  const phBand = base.plane(W, 1, 'green', 0.1)
+  const phFloor = base.line([[x0, PH_Y, 0], [x0 + W, PH_Y, 0]], 'grid')
+  // No words until there is a pH, so the fit makes room for them only then.
+  const phLabel = base.label('', { ink: 'fg2', size: 0.17, align: 'left', valign: 'middle', priority: 2, fit: true })
+  phLabel.sprite.position.set(x0 + W + 0.15, PH_Y + PH_H / 2, 0)
+  base.root.add(phLabel.sprite)
+  const phParts = [ph.fill, ph.top, phBand, phFloor]
+  ph.fill.position.y = PH_Y
+  ph.top.position.y = PH_Y
 
   // The glass: a faint shell with its rim and base; the water inside it; the cutoff ring round it.
   const glass = new T.Mesh(new T.CylinderGeometry(R, R, H, 48, 1, true), base.tint(new T.MeshBasicMaterial({ transparent: true, opacity: 0.06, side: T.DoubleSide, depthWrite: false }), 'fg1'))
@@ -257,7 +273,17 @@ export function createTankViz(container: HTMLElement, env?: Env): Viz<TankData> 
 
   function draw(f: Frame): boolean {
     level.update(f)
+    ph.update(f)
     const shown = f.state === 'ready' && data !== null
+    const lane = shown ? data?.ph ?? null : null
+    for (const part of phParts) part.visible = lane !== null
+    phLabel.setVisible(lane !== null)
+    phLabel.setText(lane ? (container.clientWidth < NARROW_PX ? lane.short : lane.label) : '')
+    if (lane) {
+      phBand.scale.y = (lane.band[1] - lane.band[0]) * PH_H
+      phBand.position.set(x0 + W / 2, PH_Y + ((lane.band[0] + lane.band[1]) / 2) * PH_H, -0.01)
+      phLabel.setInk(lane.off ? 'amber' : 'fg2')
+    }
     // The glass fills last, as the line reaches it.
     const e = shown ? pointEase(f.p, 119, 120) : 0
     const cur = data?.current ?? LOW
@@ -360,6 +386,7 @@ export function createTankViz(container: HTMLElement, env?: Env): Viz<TankData> 
   return viz(base, (d: TankData) => {
     data = d
     level.setValues(d.levels, { tailFrom: d.runFrom === null ? undefined : Math.round(d.runFrom * (Math.max(2, d.levels.length) - 1)), tailInk: 'blue' })
+    ph.setValues(d.ph?.values ?? [])
     tickLabels = d.ticks
     ticks.set(d.ticks)
   })
