@@ -101,6 +101,10 @@ pub struct UvcConfig {
     pub full_jpeg_quality: u8,
     /// `fswebcam` decodes and re-encodes four times the pixels: 13 s on a Pi Zero W.
     pub full_attempt_timeout: Duration,
+    /// `fswebcam --rotate`, in degrees clockwise: 90, 180 or 270, or 0 to leave
+    /// the picture as the camera gives it. Only the saved file is turned, not
+    /// the raw frame that gets inspected.
+    pub rotate: u16,
 }
 
 impl UvcConfig {
@@ -120,6 +124,7 @@ impl UvcConfig {
             full_resolution: "2592x1944".into(),
             full_jpeg_quality: 95,
             full_attempt_timeout: Duration::from_secs(60),
+            rotate: 0,
         }
     }
 }
@@ -192,6 +197,10 @@ pub fn shot_args(cfg: &UvcConfig, shot: Shot, device: &Path, out: &Path, raw: Op
     ];
     if let Some(raw) = raw {
         args.extend(["--dumpframe".into(), raw.display().to_string()]);
+    }
+    // Before `--save`: fswebcam applies its image options in the order given.
+    if cfg.rotate != 0 {
+        args.extend(["--rotate".into(), cfg.rotate.to_string()]);
     }
     args.extend(["--save".into(), out.display().to_string()]);
     args
@@ -475,6 +484,30 @@ mod tests {
         assert_eq!(a[a.len() - 2], "--save");
         let a = fswebcam_args(&cfg, Path::new("/dev/video0"), Path::new("/tmp/x.jpg"), None);
         assert!(!a.contains(&"--dumpframe".to_string()));
+        // Nothing is turned unless the config asks.
+        assert!(!a.contains(&"--rotate".to_string()));
+    }
+
+    #[test]
+    fn a_camera_on_its_side_is_turned_before_the_file_is_saved() {
+        let cfg = UvcConfig {
+            rotate: 90,
+            ..UvcConfig::new("/dev/thryve/camera-upper")
+        };
+        for shot in [Shot::Still, Shot::Full] {
+            let a = shot_args(
+                &cfg,
+                shot,
+                Path::new("/dev/video0"),
+                Path::new("/tmp/x.jpg"),
+                Some(Path::new("/tmp/x.raw")),
+            );
+            let at = |flag: &str| a.iter().position(|s| s == flag).unwrap();
+            assert!(a.windows(2).any(|w| w == ["--rotate", "90"]));
+            // A job only changes what's saved after it.
+            assert!(at("--rotate") < at("--save"));
+            assert_eq!(a[a.len() - 2], "--save");
+        }
     }
 
     #[test]

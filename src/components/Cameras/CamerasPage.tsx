@@ -75,18 +75,29 @@ function useCamera(camera: Cam) {
   return { camera, frames, capture, restart, local }
 }
 
-/** Both timelapse cameras: the latest frame or why there isn't one, a scrubbable strip of past frames, and capture on demand. */
+/**
+ * The unit's timelapse cameras: the latest frame or why there isn't one, a scrubbable strip of past frames, and capture on demand.
+ * Both on a Home; only the ones hald reports on a unit set up with fewer, such as a Studio's one.
+ */
 export function CamerasPage() {
   const upper = useCamera('upper')
   const lower = useCamera('lower')
   const settings = trpc.settings.get.useQuery()
   const alerts = trpc.alerts.list.useQuery({ activeOnly: true })
+  const system = trpc.system.info.useQuery()
   const [now] = useState(() => Date.now())
   const interval = settings.data?.captureIntervalMin ?? 0
-  const recent = [...upper.frames, ...lower.frames].filter(f => now - Date.parse(f.ts) <= 2 * DAY).length
-  const busy = upper.capture.isPending || lower.capture.isPending
-  const captureBoth = () => {
-    upper.capture.mutateAsync({ camera: 'upper' }).catch(() => undefined).finally(() => lower.capture.mutate({ camera: 'lower' }))
+  // Both until hald has reported, as the capture loop, HomeKit and Home Assistant assume.
+  const has = system.data?.system?.caps.cameras
+  const cams = [upper, lower].filter(c => !has || has.includes(c.camera))
+  const recent = cams.flatMap(c => c.frames).filter(f => now - Date.parse(f.ts) <= 2 * DAY).length
+  const busy = cams.some(c => c.capture.isPending)
+  /** One after the other, carrying on past a failure. */
+  const captureAll = () => {
+    const [first, ...rest] = cams
+    if (!first) return
+    let run = first.capture.mutateAsync({ camera: first.camera }).catch(() => undefined)
+    for (const c of rest) run = run.finally(() => c.capture.mutate({ camera: c.camera }))
   }
 
   return (
@@ -98,11 +109,11 @@ export function CamerasPage() {
             {`${interval > 0 ? `Timelapse every ${interval} min` : 'Timelapse off'} · ${recent} frame${recent === 1 ? '' : 's'} in the last 2 days`}
           </p>
         </div>
-        <Button variant="primary" icon={Aperture} disabled={busy} onClick={captureBoth}>{busy ? 'Capturing…' : 'Capture both'}</Button>
+        <Button variant="primary" icon={Aperture} disabled={busy || cams.length === 0} onClick={captureAll}>{busy ? 'Capturing…' : cams.length === 2 ? 'Capture both' : 'Capture'}</Button>
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-5">
-        {[upper, lower].map(c => (
+        {cams.map(c => (
           <CameraCard
             key={c.camera}
             camera={c.camera}

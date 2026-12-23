@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use hal_core::DeviceError;
 use serde::Serialize;
 
-use crate::config::STOCK_CAMERA_PORTS;
+use crate::config::{HUBLESS_CAMERA_PORT, STOCK_CAMERA_PORTS};
 
 /// Where `--sync-camera-rules` keeps the pins.
 pub const RULES_PATH: &str = "/etc/udev/rules.d/70-thryve-cameras.rules";
@@ -148,11 +148,16 @@ pub fn parse_rules(text: &str) -> Vec<(String, String)> {
 /// Pins already made are kept, so an assignment set by hand survives. With both
 /// cameras on the bus they are named in port order. A lone camera is only named
 /// if it is on a stock port, so a unit with one dead camera keeps the other: on
-/// any other port it could be either one, and a wrong name would stick.
+/// any other port it could be either one, and a wrong name would stick. The
+/// Pi's own port counts as one: a one-camera unit (a Studio) has no hub, and
+/// its camera is `upper`.
 pub fn plan(existing: &[(String, String)], found: &[Detected]) -> Option<Vec<(String, String)>> {
     if existing.is_empty() && found.len() < NAMES.len() {
         let lone = found.first()?;
-        let (name, port) = STOCK_CAMERA_PORTS.iter().find(|(_, port)| *port == lone.port)?;
+        let (name, port) = STOCK_CAMERA_PORTS
+            .iter()
+            .chain(std::iter::once(&HUBLESS_CAMERA_PORT))
+            .find(|(_, port)| *port == lone.port)?;
         return Some(vec![((*name).to_owned(), (*port).to_owned())]);
     }
     let free_names = NAMES
@@ -421,6 +426,77 @@ mod tests {
             ),
             Some(pins(&[("lower", "1-1.4:1.0"), ("upper", "1-1.3:1.0")]))
         );
+    }
+
+    /// A Studio: one camera straight on the Pi's own port (`1-1`), with its
+    /// metadata node and the on-chip nodes every Pi has, and no hub.
+    fn studio_sysfs(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("hald-cameras-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let class = root.join("class/video4linux");
+        for (node, index, port, name) in [
+            ("video0", "0", "1-1:1.0", "USB 2.0 Camera"),
+            ("video1", "1", "1-1:1.0", "USB 2.0 Camera"),
+            ("video20", "0", "bcm2835-isp", "bcm2835-isp-output0"),
+        ] {
+            let iface = root.join("devices/platform/usb1/1-1").join(port);
+            std::fs::create_dir_all(&iface).unwrap();
+            let dir = class.join(node);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("index"), format!("{index}\n")).unwrap();
+            std::fs::write(dir.join("name"), format!("{name}\n")).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&iface, dir.join("device")).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn a_lone_camera_on_the_pis_own_port_is_the_upper_one() {
+        let (name, port) = HUBLESS_CAMERA_PORT;
+        assert_eq!((name, port), ("upper", "1-1:1.0"));
+        // No hub, so it isn't the survivor of a pair: it can be named.
+        assert_eq!(plan(&[], &detected(&[port])), Some(pins(&[("upper", port)])));
+        // Once pinned there is nothing more to do, so the udev trigger can't loop.
+        assert_eq!(plan(&pins(&[("upper", port)]), &detected(&[port])), None);
+        // A pin made by hand for that port is kept, whatever it says.
+        assert_eq!(plan(&pins(&[("lower", port)]), &detected(&[port])), None);
+        // Its `/dev/video0` fallback is that camera, and never the other one.
+        let lone = nodes(&[(VIDEO0, port)]);
+        assert!(fallback_is("upper", Path::new(VIDEO0), &lone, &[]));
+        assert!(!fallback_is("lower", Path::new(VIDEO0), &lone, &[]));
+    }
+
+    #[test]
+    fn a_studio_gets_its_one_camera_pinned_without_help() {
+        let root = studio_sysfs("studio");
+        let path = root.join("70-thryve-cameras.rules");
+        let check = |name: &str, node: &str| {
+            check_fallback_at(&root, Path::new("/dev"), &path, name, Path::new(node))
+        };
+
+        // Before the rules exist the fallback already works, and only for `upper`.
+        assert!(check("upper", VIDEO0).is_ok());
+        assert!(matches!(check("lower", VIDEO2), Err(DeviceError::NotPresent)));
+
+        let mut reloads = 0;
+        let said = sync(&root, Path::new("/dev"), &path, || {
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(said, "camera names pinned: upper = port 1-1:1.0");
+        assert_eq!(reloads, 1);
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(written.lines().filter(|l| l.starts_with("SUBSYSTEM")).count(), 1);
+        assert!(
+            written.contains("KERNELS==\"1-1:1.0\", ATTR{index}==\"0\", SYMLINK+=\"thryve/camera-upper\"")
+        );
+
+        let said = sync(&root, Path::new("/dev"), &path, || panic!("no reload")).unwrap();
+        assert_eq!(said, "camera names already pinned");
+        assert!(check("upper", VIDEO0).is_ok());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

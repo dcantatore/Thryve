@@ -54,6 +54,8 @@ vi.mock('@/src/utils/trpc', async () => {
       },
       settings: { get: { useQuery: () => ({ data: data.get('settings') }) } },
       alerts: { list: { useQuery: () => ({ data: data.get('alerts') }) } },
+      // Unset in most tests: hald hasn't reported, so the page shows both cameras.
+      system: { info: { useQuery: () => ({ data: data.get('system') }) } },
     },
   }
 })
@@ -127,6 +129,30 @@ describe('CamerasPage', () => {
     const upper = within(screen.getByTestId('camera-upper'))
     expect(upper.getByText('Last capture failed: upper camera returned no usable image. Check its cable at the USB hub, then capture again or restart the camera.')).toBeTruthy()
     expect(upper.getByText('Retry')).toBeTruthy()
+  })
+
+  it('shows both cameras when hald reports both, exactly as before it has reported', async () => {
+    data.set('system', { system: { caps: { cameras: ['upper', 'lower'] } } })
+    data.set('alerts', [])
+    render(<CamerasPage />)
+    expect(screen.getByTestId('camera-upper')).toBeTruthy()
+    expect(screen.getByTestId('camera-lower')).toBeTruthy()
+    expect(screen.getByText('Timelapse every 60 min · 3 frames in the last 2 days')).toBeTruthy()
+    fireEvent.click(screen.getByText('Capture both'))
+    await vi.waitFor(() => expect(capture.calls).toEqual([{ camera: 'upper' }, { camera: 'lower' }]))
+  })
+
+  it('shows only the camera a one-camera unit has, and captures only that one', async () => {
+    data.set('system', { system: { caps: { cameras: ['upper'] } } })
+    data.set('alerts', [])
+    render(<CamerasPage />)
+    expect(screen.getByTestId('camera-upper')).toBeTruthy()
+    expect(screen.queryByTestId('camera-lower')).toBeNull()
+    // The missing camera's old frames aren't counted either.
+    expect(screen.getByText('Timelapse every 60 min · 2 frames in the last 2 days')).toBeTruthy()
+    expect(screen.queryByText('Capture both')).toBeNull()
+    fireEvent.click(screen.getByText('Capture'))
+    await vi.waitFor(() => expect(capture.calls).toEqual([{ camera: 'upper' }]))
   })
 
   it('plays a camera\'s timelapse at the chosen speed', async () => {

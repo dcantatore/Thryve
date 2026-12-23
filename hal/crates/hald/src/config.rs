@@ -217,6 +217,15 @@ pub struct HomeAssistant {
 /// default for naming a lone camera: pins in the udev rules always win.
 pub const STOCK_CAMERA_PORTS: [(&str, &str); 2] = [("upper", "1-1.3:1.0"), ("lower", "1-1.4:1.0")];
 
+/// A camera plugged straight into the Pi's own USB port, with no hub: a unit
+/// that only has one. Seen on a Gardyn Studio 2.0 (stock profile `hw_gm20`: one
+/// `0c45:6366` camera, at `/dev/video0`). A Home's cameras both sit behind the
+/// hub (`1-1.N`), so a camera here is never the survivor of a pair.
+pub const HUBLESS_CAMERA_PORT: (&str, &str) = ("upper", "1-1:1.0");
+
+/// The turns `fswebcam --rotate` takes.
+pub const CAMERA_ROTATIONS: [u16; 4] = [0, 90, 180, 270];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraEntry {
@@ -254,6 +263,11 @@ pub struct CameraEntry {
     /// `fswebcam` is killed after this long on a pod-ID still.
     #[serde(default = "default_full_capture_timeout_s")]
     pub full_capture_timeout_s: u64,
+    /// Degrees to turn every still clockwise (`fswebcam --rotate`): 0, 90, 180
+    /// or 270. A Studio's camera is mounted on its side; the stock firmware
+    /// turns its photos by 90.
+    #[serde(default)]
+    pub rotate: u16,
 }
 
 fn default_resolution() -> String {
@@ -299,6 +313,7 @@ impl CameraEntry {
             inspect_frames: default_inspect_frames(),
             full_resolution: default_full_resolution(),
             full_capture_timeout_s: default_full_capture_timeout_s(),
+            rotate: 0,
         }
     }
 }
@@ -821,6 +836,9 @@ impl Config {
             if c.full_capture_timeout_s == 0 {
                 errs.push(format!("camera {:?}: full_capture_timeout_s must be ≥ 1", c.name));
             }
+            if !CAMERA_ROTATIONS.contains(&c.rotate) {
+                errs.push(format!("camera {:?}: rotate must be 0, 90, 180 or 270", c.name));
+            }
         }
         let mut addrs = std::collections::BTreeMap::new();
         for (i, s) in self.sensors().iter().enumerate() {
@@ -1007,6 +1025,7 @@ pub const DEFAULT_CONFIG_TOML: &str = r##"# thryve hald configuration. Every pin
 # inspect_frames = true
 # full_resolution = "2592x1944"   # pod-ID stills only, when core asks (#224)
 # full_capture_timeout_s = 60
+# rotate = 0                      # 90 on a Studio: its camera is on its side
 # [[camera]]
 # name = "lower"
 # device = "/dev/thryve/camera-lower"
@@ -1148,6 +1167,30 @@ capture_timeout_s = 0
         )
         .unwrap();
         assert!(c.validate().iter().any(|e| e.contains("capture_timeout_s")));
+    }
+
+    #[test]
+    fn a_camera_is_only_turned_by_right_angles() {
+        let turned = |deg: u16| -> Config {
+            toml::from_str(&format!(
+                "[[camera]]\nname = \"upper\"\ndevice = \"/dev/video0\"\nrotate = {deg}\n"
+            ))
+            .unwrap()
+        };
+        // Unset, and on the stock pair, nothing is turned.
+        assert!(Config::default().camera.iter().all(|c| c.rotate == 0));
+        let unset: Config =
+            toml::from_str("[[camera]]\nname = \"upper\"\ndevice = \"/dev/video0\"\n").unwrap();
+        assert_eq!(unset.camera[0].rotate, 0);
+        for deg in CAMERA_ROTATIONS {
+            let c = turned(deg);
+            assert_eq!(c.camera[0].rotate, deg);
+            assert!(c.validate().is_empty(), "{:?}", c.validate());
+        }
+        assert!(turned(45)
+            .validate()
+            .iter()
+            .any(|e| e.contains("rotate must be 0, 90, 180 or 270")));
     }
 
     #[test]
