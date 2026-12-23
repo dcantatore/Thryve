@@ -284,7 +284,20 @@ in Settings, else `0`). To turn it off, set `SEEDYPOD_MDNS=0` in
 
 A new install opens on **Welcome**. Choose **Set up a new garden**, or
 **Restore from a backup** if this card replaces one that died
-([Maintenance → Restoring a backup](MAINTENANCE.md#restoring-a-backup)). From
+([Maintenance → Restoring a backup](MAINTENANCE.md#restoring-a-backup)).
+
+**Set up a new garden** asks which Gardyn this is: Home 1.0 / 2.0, Home 3.0,
+Home 4.0, Studio 1.0, Studio 2.0, or Other. The list opens on the model the
+unit's hardware looks like, marked as suggested. Check it against yours: the
+unit can't tell a Home 3.0 from a 4.0, or a Studio 1.0 from a 2.0. The model
+sets the cameras and how their photos are turned, the pods and the tower's
+columns, and the tank's capacity and distances, so a Studio starts with 16 pods
+and one camera. Other lets you enter those yourself. It can be changed later
+under **Settings → Unit → Gardyn model**
+([how it works](hardware/hal.md#unit-model)). A unit updated from a version
+without this setting keeps running as it did until you pick a model there.
+
+From
 the shell, `--restore` does the same with a downloaded file or a URL:
 
 ```sh

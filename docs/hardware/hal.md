@@ -131,6 +131,8 @@ QoS 1 throughout. Client id `hald-<unit-id>`.
 | `system` | → | yes | `SystemInfo`; its `limits` report the dry-run guard: the mode in effect (`pumpDryGuard`), the one asked for (`pumpDryGuardAsked`), why they differ (`pumpDryGuardWhy`, only when they do) and whether the app may change it (`pumpDryGuardApp`); the current cutoff (`pumpDryCurrentA`, null when none) and the grace; the tank cutoff (`waterLowCm`) and its hold (`waterLowHoldMs`); and each one's bounds (`pumpDryCurrentMinA`/`MaxA`, `pumpDryGraceMinMs`/`MaxMs`, `waterLowMinCm`/`MaxCm`, `waterLowHoldMinMs`/`MaxMs`). Republished after every `pump/guard/set` |
 | `pump/guard/set` | ← | — | `PumpGuardCommand {dryGraceMs?, dryCurrentA?, dryGuard?, waterLowCm?, waterLowHoldMs?}`, at least one. Numbers are held to hal.toml's bounds, a mode is refused when hal.toml locks it or it would leave no guard (logged; there's no reply), and what's taken is kept in `state.json`. `null` is the same as leaving a field out, so nothing can be cleared. An empty payload, or one with any other field, is refused |
 | `pump/run` | → | yes | `PumpRun {startedAt, endedAt, everyMs, samples, wetA, endedBy, fault, levelPct, levelCm}`, once per run when it ends: `samples` are `[ms, A, V]` every 100 ms over the first 12 s (≤ 120; `null` where a read failed or there's no INA219), `wetA` the median current past the grace (null if it ended inside the grace or there's no INA219), `endedBy` `deadline`, `stop` or `fault` (with the latched `fault`), and the last tank reading (`levelPct` by `[tank]`; core reads it again from `levelCm` and Settings → Tank). Separate from `--pump-trace` |
+| `unit/model/set` | ← | — | `UnitModelCommand {requestId, model, cameras?}`: set the unit up as a Gardyn model. See [Unit model](#unit-model) |
+| `unit/model/result` | → | no | `UnitModelResult {requestId, ok, detail}`: the answer to one `unit/model/set`, after the new `system` |
 | `sensor/<id>` | → | no | `Reading {ts, value, unit, quality}` — on change, and at least every `telemetry_interval_s` |
 | `sensor/<id>/calibrate` | ← | — | `CalibrationCommand {point, value?}` — see *Calibration* below |
 | `sensor/<id>/calibration` | → | yes | `CalibrationResult {ts, point, ok, points, detail}` for the last calibrate command |
@@ -390,10 +392,14 @@ Pi, with the hub bypassed, gets it too. Once a camera shows up behind a hub, the
 port holds the hub, so the pin names nothing: it is dropped, and the cameras behind
 the hub are named as if it had never been made.
 
-Without a `[[camera]]` in `hal.toml`, hald still lists both cameras, and core keeps
-a `camera_missing` alert up for a `lower` that isn't there. On a one-camera unit,
-list the one camera. hald then reports only that camera (`caps.cameras`), and the
-capture loop, the Cameras page, HomeKit and Home Assistant all follow it:
+Out of the box hald lists both cameras, and core keeps a `camera_missing` alert up
+for a `lower` that isn't there. On a one-camera unit, pick the model under
+**Settings → Unit → Gardyn model**: a Studio gets its one camera, turned by 90°,
+with nothing to edit by hand (see [Unit model](#unit-model)). hald then reports only
+that camera (`caps.cameras`), and the capture loop, the Cameras page, HomeKit and
+Home Assistant all follow it.
+
+Running hald without the app, list the one camera in `hal.toml` instead:
 
 ```toml
 [[camera]]
@@ -405,13 +411,59 @@ rotate = 90        # 0, 90, 180 or 270, clockwise (fswebcam --rotate)
 
 `rotate` is there because a Studio's camera is mounted on its side, and the stock
 firmware turns its photos by 90°. Only the saved still is turned. The raw frame
-that hald inspects is not. Restart `hald` and core after changing the list: HomeKit
-builds its accessories once, when core starts. If the Home app still lists a camera
-you removed, switch HomeKit off and on in Settings.
+that hald inspects is not. Restart `hald` and core after changing the list in
+`hal.toml`: HomeKit builds its accessories once, when core starts. If the Home app
+still lists a camera you removed, switch HomeKit off and on in Settings. A model
+picked in the app needs neither: hald swaps its cameras as it runs, and core
+publishes the HomeKit bridge again.
+
+## Unit model
+
+A unit is set up as one Gardyn model (ADR-0037). hald keeps the model and what it
+means for the hardware, which is the cameras:
+
+| Model (`model`) | Cameras | Stills turned |
+|---|---|---|
+| `home_1_2`, `home_3`, `home_4` | `upper` and `lower` | 0° |
+| `studio_1`, `studio_2` | `upper` | 90° |
+| `other` | the ones named in `cameras`: none, one or both | as named: 0, 90, 180 or 270 |
+
+A model changes nothing else. The stock firmware's profiles for these models share
+every pin, address and limit, and those stay in `hal.toml`. Core keeps the rest of
+what a model means: the pods, the tower's columns and the tank.
+
+`unit/model/set` takes `{requestId, model}`, and with `other` the cameras too:
+`{requestId, "model": "other", "cameras": [{"name": "upper", "rotate": 90}]}`. hald
+checks it, saves it to `<state_dir>/unit.json`, swaps the cameras without a
+restart, and publishes the new `system` and then `unit/model/result`. Refusals
+change nothing: a model or camera name it doesn't know, a turn that isn't a right
+angle, `cameras` given with a model that brings its own or missing with `other`,
+and a camera that is in the middle of a still (ask again a moment later).
+
+The model decides which cameras there are and how far each is turned. A camera that
+`hal.toml` also lists keeps its other settings from there (`device`, `resolution`,
+the timeouts); one it doesn't list gets the defaults. With no model picked the
+cameras are `hal.toml`'s, exactly as before, and `hald --check` prints the model in
+effect as `unit_model`.
+
+`system.unitModel` reports `selected` (null until a model is picked), `suggested`
+with `suggestedWhy`, and the `cameras` in effect. The suggestion is what the
+hardware looks like, and nothing is set up from it:
+
+| What hald sees | Suggested |
+|---|---|
+| An AM2320 air sensor | `home_1_2` |
+| One camera on the Pi's own USB port (`1-1:1.0`), no hub | `studio_2` |
+| A DHT20 air sensor and a camera behind the hub | `home_3` |
+| Anything else, such as no camera on the bus | nothing |
+
+Nothing tells a Home 3.0 from a 4.0, or a Studio 1.0 from a 2.0, so the one this
+project has run on is suggested and the owner picks.
 
 ## State file
 
-`<state_dir>/sensors.json` holds the sensors added from the app (above).
+`<state_dir>/sensors.json` holds the sensors added from the app (above), and
+`<state_dir>/unit.json` the [unit model](#unit-model) picked there.
 `<state_dir>/state.json` (atomic write): `lightLevel`, `lightSince`,
 `lightHoursTotal` (cumulative, for LED ageing), `lastPumpRun`, `doses{id:
 ledger}`, and the dry-run guard settings the app made (`pumpDryGraceMs`,
