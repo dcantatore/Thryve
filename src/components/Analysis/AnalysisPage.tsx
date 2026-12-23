@@ -88,7 +88,8 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
   const latest = [useLatest('upper'), useLatest('lower')]
   // The cameras the pods are shared between: both on a Home, one on a Studio.
   const unit = useUnitLayout()
-  const present = latest.filter(l => unit.views.pods[l.camera] !== undefined)
+  // None while the unit's layout is on its way: a slow unit would otherwise flash a camera it doesn't have.
+  const present = unit.loading ? [] : latest.filter(l => unit.views.pods[l.camera] !== undefined)
   const calibration = useCalibration(unit.views)
   const queue = useTeachQueue({ upper: latest[0]?.frame, lower: latest[1]?.frame }, calibration.boxes)
   const labelStats = trpc.vision.labelStats.useQuery()

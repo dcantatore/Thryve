@@ -209,7 +209,7 @@ export function planPods(slots: Slot[], bySlot: Map<number, Assignment>, planted
 export function PlanPage() {
   const utils = trpc.useUtils()
   // The page opens on the Gardyn this unit is set up as; the switch still plans for the other one.
-  const { layout: unitLayout } = useUnitLayout()
+  const { layout: unitLayout, loading: unitLoading } = useUnitLayout()
   const [chosen, setModel] = useState<Model | null>(null)
   const model: Model = chosen ?? (unitLayout ? towerModel(unitLayout.pods, unitLayout.columns) : 'home')
   const [q, setQ] = useState('')
@@ -240,7 +240,8 @@ export function PlanPage() {
     }
   }
 
-  const zones = trpc.planner.zones.useQuery({ model })
+  // The tower waits for the unit's answer, so a Studio isn't laid out as a Home first.
+  const zones = trpc.planner.zones.useQuery({ model }, { enabled: !unitLoading })
   // Every plant, custom ones included, so saved plans can name theirs.
   const everything = trpc.planner.catalog.useQuery({})
   const catalog = trpc.planner.catalog.useQuery({ q: q || undefined, category: cat === 'all' ? undefined : cat })
@@ -250,8 +251,9 @@ export function PlanPage() {
   const overrides = edited ?? opened?.overrides
   const start = opened?.start ?? undefined
   const swapPods = useSwapPods()
-  // The last layout stays up while the next is worked out, and none is asked for while records are moving, which it would place around.
-  const layout = trpc.planner.layout.useQuery({ model, plants: request, respectExisting: true, suggestMoves: true, ...(overrides && { overrides }) }, { placeholderData: keepPreviousData, enabled: !swapPods.isPending })
+  // The last layout stays up while the next is worked out, and none is asked for while records are moving, which it would place around,
+  // or before the unit has answered.
+  const layout = trpc.planner.layout.useQuery({ model, plants: request, respectExisting: true, suggestMoves: true, ...(overrides && { overrides }) }, { placeholderData: keepPreviousData, enabled: !swapPods.isPending && !unitLoading })
   const sowing = trpc.planner.sowing.useQuery({ plants: request, mode, ...(start && { start }) }, { enabled: request.length > 0 })
   const pods = trpc.grow.pods.useQuery()
   const seen = trpc.vision.seenEmpty.useQuery()
@@ -354,18 +356,20 @@ export function PlanPage() {
         right={(
           <div className="flex flex-wrap gap-2">
             {!noWebGL && <SegmentedControl<View> size="sm" ariaLabel="Plan view" value={shown} onChange={chooseView} options={VIEWS} />}
-            <SegmentedControl<Model>
-              size="sm"
-              value={model}
-              onChange={(m) => {
-                setModel(m)
-                setSelected(null)
-                setOpen(null)
-                setSwapping(null)
-                setEdited(undefined)
-              }}
-              options={[{ value: 'home', label: 'Home · 30' }, { value: 'studio', label: 'Studio · 16' }]}
-            />
+            {!unitLoading && (
+              <SegmentedControl<Model>
+                size="sm"
+                value={model}
+                onChange={(m) => {
+                  setModel(m)
+                  setSelected(null)
+                  setOpen(null)
+                  setSwapping(null)
+                  setEdited(undefined)
+                }}
+                options={[{ value: 'home', label: 'Home · 30' }, { value: 'studio', label: 'Studio · 16' }]}
+              />
+            )}
           </div>
         )}
       />
