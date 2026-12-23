@@ -76,6 +76,8 @@ export class HaBridge {
   private linkState: { connected: boolean, since: string }
   /** The capture each camera topic last carried, so a new still is sent once. */
   private readonly sentStill = new Map<Camera, string>()
+  /** The cameras this connection has announced to Home Assistant. */
+  private readonly announced = new Set<Camera>()
 
   constructor(private readonly o: BridgeOptions) {
     this.p = `${o.prefix ?? 'thryve'}/${o.unitId}/core`
@@ -135,9 +137,7 @@ export class HaBridge {
     const t = this.topics()
     this.o.mqtt.subscribe([t.waterNow, `${this.p}/done/+`])
     this.o.mqtt.publish(t.availability, 'online', { retain: true })
-    const avail = { availability_topic: t.availability, payload_available: 'online', payload_not_available: 'offline', device: this.device() }
-    const pub = (component: string, id: string, cfg: Record<string, unknown>) =>
-      this.o.mqtt.publish(`homeassistant/${component}/${this.o.unitId}_core_${id}/config`, JSON.stringify({ unique_id: `${this.o.unitId}_core_${id}`, ...avail, ...cfg }), { retain: true })
+    const pub = (component: string, id: string, cfg: Record<string, unknown>) => this.discover(component, id, cfg)
 
     for (const [kind, name, icon] of REMINDERS) {
       pub('binary_sensor', kind, { name, icon, state_topic: t.state, value_template: `{{ 'ON' if value_json.reminders.${kind} else 'OFF' }}`, device_class: 'problem' })
@@ -149,14 +149,43 @@ export class HaBridge {
     pub('binary_sensor', 'backup_stale', { name: 'Backup overdue', icon: 'mdi:backup-restore', state_topic: t.state, value_template: '{{ \'ON\' if value_json.backupStale else \'OFF\' }}', device_class: 'problem', entity_category: 'diagnostic' })
     pub('sensor', 'garden_readiness', { name: 'Garden readiness (72 hours)', icon: 'mdi:calendar-check', state_topic: t.readiness, value_template: '{{ value_json.state }}', json_attributes_topic: t.readiness, expire_after: 1800 })
     pub('button', 'water_now', { name: 'Water now (5 min)', icon: 'mdi:watering-can', command_topic: t.waterNow, payload_press: '300' })
-    if (this.o.stills) {
-      // An MQTT camera shows the last image on its topic: the newest stored still, retained (ADR 0027).
-      for (const cam of this.cameras()) pub('camera', `camera_${cam}`, { name: CAMERA_NAMES[cam], icon: 'mdi:camera', topic: t.camera(cam) })
-    }
+    this.announced.clear()
+    this.announceCameras()
     this.publishState()
     this.publishReadiness()
     this.sentStill.clear()
     void this.publishStills()
+  }
+
+  private discoveryTopic(component: string, id: string): string {
+    return `homeassistant/${component}/${this.o.unitId}_core_${id}/config`
+  }
+
+  private discover(component: string, id: string, cfg: Record<string, unknown>): void {
+    const avail = { availability_topic: this.topics().availability, payload_available: 'online', payload_not_available: 'offline', device: this.device() }
+    this.o.mqtt.publish(this.discoveryTopic(component, id), JSON.stringify({ unique_id: `${this.o.unitId}_core_${id}`, ...avail, ...cfg }), { retain: true })
+  }
+
+  /**
+   * An MQTT camera shows the last image on its topic: the newest stored still, retained (ADR 0027).
+   * A camera the unit has gained is announced, and one it has given up is withdrawn, since the
+   * cameras follow the unit's model (ADR 0032): Home Assistant deletes an entity whose config is emptied.
+   */
+  private announceCameras(): void {
+    if (!this.o.stills) return
+    const now = this.cameras()
+    for (const cam of now) {
+      if (this.announced.has(cam)) continue
+      this.announced.add(cam)
+      this.discover('camera', `camera_${cam}`, { name: CAMERA_NAMES[cam], icon: 'mdi:camera', topic: this.topics().camera(cam) })
+    }
+    for (const cam of [...this.announced]) {
+      if (now.includes(cam)) continue
+      this.announced.delete(cam)
+      this.sentStill.delete(cam)
+      this.o.mqtt.publish(this.discoveryTopic('camera', `camera_${cam}`), '', { retain: true })
+      this.o.mqtt.publish(this.topics().camera(cam), '', { retain: true })
+    }
   }
 
   /** Sends each camera's newest stored still when it isn't the one its topic already has. */
@@ -200,6 +229,10 @@ export class HaBridge {
   onEvent(e: CoreEvent): void {
     if (e.kind === 'mutation' && (e.path.startsWith('alerts') || e.path === 'grow')) this.publishState()
     if (e.kind === 'mutation' && e.path === 'captures') void this.publishStills()
+    if (e.kind === 'hal' && e.event.type === 'system' && this.linkState.connected) {
+      this.announceCameras()
+      void this.publishStills()
+    }
     if (e.kind === 'hal' && e.event.type === 'actuator' && e.event.id === 'light' && !e.event.state.on) this.publishState()
   }
 

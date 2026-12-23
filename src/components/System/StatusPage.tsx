@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { alertActions, describeAlert } from '@/src/components/Alerts/AlertsPage'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import { checkSummary, worstState } from './checkState'
 import { ScheduleReceipts } from './ScheduleReceipts'
@@ -217,10 +218,11 @@ function AlertCard() {
     },
   })
   const now = useNow(60_000)
+  const { views } = useUnitLayout()
   const open = (alerts.data ?? []).filter(a => a.active)
   const first = open[0]
   if (!first) return null
-  const { detail } = describeAlert(first)
+  const { detail } = describeAlert(first, views)
   return (
     <section aria-label="Alerts" className="flex flex-col gap-3 rounded-[14px] border border-pod-attention/35 bg-surface px-[22px] py-[18px]">
       <div className="flex items-center gap-2.5 text-pod-attention">

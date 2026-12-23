@@ -130,6 +130,33 @@ describe('HaBridge', () => {
     await vi.waitFor(() => expect(frames()).toHaveLength(2))
   })
 
+  it('cameras: follows the unit\'s model as it changes, withdrawing a camera the unit gives up and announcing one it gains', async () => {
+    const mqtt = new FakeMqtt()
+    const hal = new SimHal({ tickMs: 0 })
+    const events = createEventBus()
+    hal.subscribe(event => events.emit({ kind: 'hal', event }))
+    const bridge = new HaBridge({ mqtt, store: new MemoryStore(), hal, events, unitId: 'u1', stills: vi.fn(async () => null) })
+    bridge.start()
+    mqtt.fire('connect')
+    const camera = (cam: string) => mqtt.published.filter(p => p.topic === `homeassistant/camera/u1_core_camera_${cam}/config`)
+    expect([camera('upper').length, camera('lower').length]).toEqual([1, 1])
+
+    // Set up as a Studio: the lower camera's entity is deleted (an empty retained config) and its still dropped.
+    await hal.setUnitModel('studio_2')
+    expect(camera('lower').at(-1)).toMatchObject({ payload: '', retain: true })
+    expect(mqtt.published.filter(p => p.topic === 'thryve/u1/core/camera/lower').at(-1)).toMatchObject({ retain: true })
+    expect(camera('upper')).toHaveLength(1)
+    // The same cameras again say nothing more.
+    const before = mqtt.published.length
+    await hal.setUnitModel('studio_1')
+    expect(mqtt.published.slice(before).filter(p => p.topic.startsWith('homeassistant/camera/'))).toEqual([])
+
+    // Back to a Home: the lower camera is announced again.
+    await hal.setUnitModel('home_3')
+    expect(JSON.parse(camera('lower').at(-1)?.payload ?? '{}')).toMatchObject({ name: 'Lower camera', unique_id: 'u1_core_camera_lower' })
+    expect(camera('upper')).toHaveLength(1)
+  })
+
   it('without a still source there are no camera entities, and a failing one sends nothing', async () => {
     const { mqtt, bridge } = setup()
     mqtt.fire('connect')

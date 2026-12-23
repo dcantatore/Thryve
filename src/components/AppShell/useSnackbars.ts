@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast, type ToastNotice } from '@/src/components/ds/toast'
 import type { CoreEvent } from '@/src/lib/eventBus'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { trpc } from '@/src/utils/trpc'
 import { followSnack, newAlertSnacks, pumpWatch, type Snack } from './snacks'
 
@@ -39,6 +40,8 @@ export function useSnackbars(): (e: CoreEvent) => void {
   const [pump] = useState(() => pumpWatch())
   const open = trpc.alerts.list.useQuery({ activeOnly: true })
   const last = useRef<ReadonlyArray<{ id: number }> | undefined>(undefined)
+  // A camera alert names the pods that camera sees on this unit.
+  const { views } = useUnitLayout()
 
   const emit = useCallback((s: Snack | null) => {
     const notice = s && present(s, here.current, to => void navigate({ to }))
@@ -47,9 +50,9 @@ export function useSnackbars(): (e: CoreEvent) => void {
 
   useEffect(() => {
     if (!open.data) return
-    for (const s of newAlertSnacks(last.current, open.data)) emit(s)
+    for (const s of newAlertSnacks(last.current, open.data, views)) emit(s)
     last.current = open.data
-  }, [open.data, emit])
+  }, [open.data, emit, views])
 
   return useCallback((e: CoreEvent) => emit(followSnack(e) ?? pump(e)), [emit, pump])
 }

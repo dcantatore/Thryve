@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-router', () => ({
   useLocation: () => ({ pathname: route.pathname }),
   useNavigate: () => route.navigate,
 }))
-vi.mock('@/src/utils/trpc', () => ({ trpc: { alerts: { list: { useQuery: () => ({ data: alerts.data }) } } } }))
+vi.mock('@/src/utils/trpc', () => ({ trpc: { alerts: { list: { useQuery: () => ({ data: alerts.data }) } }, unit: { get: { useQuery: () => ({ data: undefined }) } } } }))
 vi.mock('@/src/components/ds/toast', () => {
   const show = (n: (typeof shown)[number]) => shown.push(n)
   return { useToast: () => ({ show }) }

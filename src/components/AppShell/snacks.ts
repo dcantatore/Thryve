@@ -4,6 +4,7 @@ import type { NoticeTone } from '@/src/components/ds/notice'
 import type { CoreEvent } from '@/src/lib/eventBus'
 import { pumpFault } from '@/src/lib/pumpFault'
 import { PUMP_PRESETS } from '@/src/scheduler/pumpPlan'
+import type { PodViews } from '@/src/vision/regions'
 
 /**
  * A snackbar for something that just happened: what the toast says, where its
@@ -48,7 +49,7 @@ export function followSnack(e: CoreEvent): Snack | null {
  * not news, and Follow has its own. Each alert is its own toast, so two of a
  * kind both get said; the pump's share one, the latest saying why it's off.
  */
-export function alertSnack(a: { id: number, kind: string, detail: string }): Snack | null {
+export function alertSnack(a: { id: number, kind: string, detail: string }, views?: PodViews): Snack | null {
   if (categoryOf(a.kind) === 'reminder' || a.kind === 'watering_followed') return null
   const view = alertView(a.kind)
   const go = view ? { to: view.to, label: 'View' } : undefined
@@ -66,7 +67,7 @@ export function alertSnack(a: { id: number, kind: string, detail: string }): Sna
     return { ...base, id: 'pump', icon: Droplets, title: 'Pump off: water low', detail: 'It stays off until the tank is filled.', shownOn: '/water' }
   }
   if (a.kind === 'over_temp') return { ...base, icon: Thermometer, title: 'Outputs off: board over temperature', detail: a.detail || undefined }
-  const { title, detail } = describeAlert(a)
+  const { title, detail } = describeAlert(a, views)
   // Autopilot notices have no label of their own; their detail names the rule.
   return { ...base, icon: TriangleAlert, title: title === a.kind && detail ? detail : title, detail: title === a.kind ? undefined : detail || undefined }
 }
@@ -76,12 +77,12 @@ export function alertSnack(a: { id: number, kind: string, detail: string }): Sna
  * the first list arrives, so opening the app doesn't replay what's open. A dry
  * run raises the pump fault and water low together: the fault says it.
  */
-export function newAlertSnacks(prev: ReadonlyArray<{ id: number }> | undefined, next: ReadonlyArray<{ id: number, kind: string, detail: string }>): Snack[] {
+export function newAlertSnacks(prev: ReadonlyArray<{ id: number }> | undefined, next: ReadonlyArray<{ id: number, kind: string, detail: string }>, views?: PodViews): Snack[] {
   if (!prev) return []
   const seen = new Set(prev.map(a => a.id))
   const fresh = next.filter(a => !seen.has(a.id))
   const faulted = fresh.some(a => a.kind === 'pump_fault')
-  return fresh.filter(a => !(faulted && a.kind === 'water_low')).map(alertSnack).filter((s): s is Snack => s !== null)
+  return fresh.filter(a => !(faulted && a.kind === 'water_low')).map(a => alertSnack(a, views)).filter((s): s is Snack => s !== null)
 }
 
 /** A run that ends within this of its planned end ran its course; earlier, someone stopped it. */

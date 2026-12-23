@@ -242,7 +242,7 @@ function SettingsForm({ s, coreVersion, coreHost, system, onSave, saving }: {
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <Section id="unit" title="Unit">
             <Row label="Name"><TextField mono={false} className="w-60" value={str('unitName')} onChange={v => setD({ ...d, unitName: v })} /></Row>
-            <ModelRow />
+            <ModelRow unsaved={changed > 0} />
             <Row label="Timezone" sub="Schedules run in this zone">
               <span className="relative inline-flex w-60">
                 <select
