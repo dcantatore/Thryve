@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SimHal } from '../../hardware/sim'
 import { MemoryStore } from '../../store/memory'
-import { CaptureService, isWholeJpeg, latestStill, MemorySink } from '../captures'
+import { CaptureService, isWholeJpeg, latestStill, MemorySink, NoSuchCamera } from '../captures'
 
 /** A frame with both markers, as hald sends. */
 function frame(len = 2048) {
@@ -215,6 +215,8 @@ describe('CaptureService', () => {
     expect(store.captures.list('lower')).toHaveLength(0)
     // Asking for the missing one by name is refused before hald is troubled, and is no alert.
     await expect(svc.capture('lower')).rejects.toThrow('this unit has no lower camera')
+    // Said as its own kind of error, so the API can tell it from a camera that failed.
+    await expect(svc.capture('lower')).rejects.toBeInstanceOf(NoSuchCamera)
     expect(asked).toHaveLength(3)
     expect(raise).not.toHaveBeenCalled()
     expect(detail()).toBeUndefined()

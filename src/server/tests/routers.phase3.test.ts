@@ -67,6 +67,20 @@ describe('phase 3 routers', () => {
     await expect(c.camera.get({ id: 'pruned' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
   })
 
+  it('answers NOT_FOUND for a camera the unit doesn\'t have, and SERVICE_UNAVAILABLE for one that failed', async () => {
+    const { c, hal } = caller()
+    const snapshot = hal.snapshot.bind(hal)
+    // A unit set up with one camera, as hald reports it.
+    hal.snapshot = () => {
+      const snap = snapshot()
+      return { ...snap, system: snap.system && { ...snap.system, caps: { ...snap.system.caps, cameras: ['upper'] } } }
+    }
+    // For good: there is no such camera, so trying again can't help.
+    await expect(c.camera.capture({ camera: 'lower' })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this unit has no lower camera' })
+    // Its own camera failing is still worth another try.
+    await expect(c.camera.capture({ camera: 'upper' })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+  })
+
   it('takes a pod-ID still on demand without adding a capture (#224)', async () => {
     const { c, hal } = caller()
     await expect(c.camera.capturePodId({ camera: 'upper' })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
