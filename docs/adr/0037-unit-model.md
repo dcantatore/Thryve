@@ -122,9 +122,10 @@ owner presses the button.
   it answers, since the file is written once and not again.
 - **Pod boxes follow the layout.** Boxes the owner placed, and the ones the
   pods' dot codes measured, are kept while the pods each camera sees stay the
-  same, and dropped when they change. A camera
-  that sees anything but a Home's pods has no measured boxes: its pods start
-  on an even grid for the owner to place.
+  same, and dropped when they change. A Home's cameras and a Studio's start on
+  default boxes measured on that model's stills. A camera that sees anything
+  else has no defaults measured: its pods start on an even grid for the owner
+  to place.
 
 ### What follows the model
 
@@ -153,7 +154,9 @@ of eight and one camera over pods 1–16.
 
 ## Open
 
-- The Studio's full-tank distance, and pod boxes measured on a Studio's stills.
+- The Studio's full-tank distance.
+- The Studio's pod boxes are measured on one Studio 2.0 with nothing planted. A
+  Studio 1.0's camera is a different part and may frame the tower differently.
 - Whether the Home 4.0 and Studio 1.0 need anything of their own. The published
   differences (seals, lamp wattage, camera resolution) touch nothing a model
   sets here.

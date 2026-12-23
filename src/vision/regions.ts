@@ -3,8 +3,8 @@
  * score it on, the Analysis overlay draws and the Grow page crops to. Boxes are
  * fractions of the frame (0–1), so they hold at any capture resolution.
  *
- * The defaults are measured on a Gardyn Home 3.0's reference stills: one box
- * per cup, centred on its opening. The owner can move and resize any box per
+ * The defaults are measured on reference stills, a Gardyn Home 3.0's and a
+ * Studio 2.0's: one box per cup, centred on its opening. The owner can move and resize any box per
  * camera (stored in settings as a calibration), or remove one the camera
  * can't see a pod in; the boxes they leave alone keep the defaults.
  *
@@ -96,16 +96,44 @@ export function clampRegion(r: Rect): Rect {
 
 /** The boxes measured on a Home, per camera. */
 export const DEFAULT_REGIONS: Record<Camera, PodRegions> = {
-  upper: fromCups('upper'),
-  lower: fromCups('lower'),
+  upper: fromCups(REFERENCE_CUPS.upper, cameraSlots('upper'), REF),
+  lower: fromCups(REFERENCE_CUPS.lower, cameraSlots('lower'), REF),
 }
 
-function fromCups(camera: Camera): PodRegions {
-  const slots = cameraSlots(camera)
+/** A Studio: one camera over all 16 pods, on two columns. */
+export const STUDIO_VIEWS: PodViews = { columns: 2, pods: { upper: [1, 16] } }
+
+/** Size of the still a Studio's cups were measured on: its camera's 1280×720 frame, rotated by 90° as the model sets it. */
+export const STUDIO_REF = { width: 720, height: 1280 }
+
+/**
+ * Cup openings on a Gardyn Studio 2.0's still, in pixels: centre x, centre y,
+ * radius, in slot order (the left column's cup, then the right column's, row
+ * by row from the top). The camera looks down the tower from above it, so the
+ * cups get smaller down the frame, and the two columns draw apart towards the
+ * top. Each column's cups lean right, then left, in turn, so the right
+ * column's top cup opens past the frame's edge: its box sits at the edge,
+ * where its plant comes into view.
+ */
+export const STUDIO_CUPS: Array<[number, number, number]> = [
+  [222, 204, 55], [690, 250, 45],
+  [38, 494, 45], [507, 492, 62],
+  [238, 725, 50], [626, 720, 42],
+  [128, 864, 38], [445, 878, 42],
+  [271, 967, 32], [530, 960, 30],
+  [190, 1016, 25], [408, 1028, 27],
+  [290, 1065, 23], [477, 1062, 22],
+  [228, 1086, 18], [390, 1095, 19],
+]
+
+/** The boxes measured on a Studio, for its one camera. */
+export const STUDIO_REGIONS: PodRegions = fromCups(STUDIO_CUPS, cameraSlots('upper', STUDIO_VIEWS), STUDIO_REF)
+
+function fromCups(cups: Array<[number, number, number]>, slots: number[], ref: { width: number, height: number }): PodRegions {
   const out: PodRegions = {}
-  REFERENCE_CUPS[camera].forEach(([x, y, r], i) => {
+  cups.forEach(([x, y, r], i) => {
     const side = r * SPAN
-    out[slots[i] as number] = clampRegion({ x: (x - side / 2) / REF.width, y: (y - side / 2) / REF.height, w: side / REF.width, h: side / REF.height })
+    out[slots[i] as number] = clampRegion({ x: (x - side / 2) / ref.width, y: (y - side / 2) / ref.height, w: side / ref.width, h: side / ref.height })
   })
   return out
 }
@@ -113,16 +141,18 @@ function fromCups(camera: Camera): PodRegions {
 /** A grid box is this much of its cell across and down, leaving room between neighbours. */
 const GRID_FILL = { w: 0.5, h: 0.6 }
 
+const sameSpan = (a: [number, number] | undefined, b: [number, number] | undefined) => !!a && !!b && a[0] === b[0] && a[1] === b[1]
+
 /**
  * A camera's boxes before the owner moves any. Where it sees what a Home's
- * camera does, the measured ones. Anywhere else nothing has been measured, so
- * the pods are laid out on an even grid of the tower's columns, in slot order,
- * for the owner to move onto the cups.
+ * camera does, or a Studio's, the ones measured on that model. Anywhere else
+ * nothing has been measured, so the pods are laid out on an even grid of the
+ * tower's columns, in slot order, for the owner to move onto the cups.
  */
 export function defaultRegions(camera: Camera, views: PodViews = HOME_VIEWS): PodRegions {
   const span = views.pods[camera]
-  const home = HOME_VIEWS.pods[camera]
-  if (views.columns === HOME_VIEWS.columns && span && home && span[0] === home[0] && span[1] === home[1]) return DEFAULT_REGIONS[camera]
+  if (views.columns === HOME_VIEWS.columns && sameSpan(span, HOME_VIEWS.pods[camera])) return DEFAULT_REGIONS[camera]
+  if (camera === 'upper' && views.columns === STUDIO_VIEWS.columns && sameSpan(span, STUDIO_VIEWS.pods.upper) && !views.pods.lower) return STUDIO_REGIONS
   const slots = cameraSlots(camera, views)
   const columns = Math.max(1, views.columns)
   const rows = Math.max(1, Math.ceil(slots.length / columns))
