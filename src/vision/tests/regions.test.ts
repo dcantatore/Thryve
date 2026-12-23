@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cameraOf, cameraSlots, clampRegion, DEFAULT_REGIONS, defaultRegions, HOME_VIEWS, podRegions, REF, REFERENCE_CUPS, toPixels, type Camera, type PodViews } from '../regions'
+import { cameraOf, cameraSlots, clampRegion, DEFAULT_REGIONS, defaultRegions, HOME_VIEWS, podRegions, REF, REFERENCE_CUPS, STUDIO_CUPS, STUDIO_REF, STUDIO_REGIONS, STUDIO_VIEWS, toPixels, type Camera, type PodViews } from '../regions'
 
 const inside = (x: number, y: number, r: { x: number, y: number, w: number, h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 
@@ -56,7 +56,9 @@ describe('pod regions (#143)', () => {
 })
 
 describe('pod regions on a unit that isn\'t a Home', () => {
-  const STUDIO: PodViews = { columns: 2, pods: { upper: [1, 16] } }
+  const STUDIO = STUDIO_VIEWS
+  /** A tower nobody has measured: 12 pods on two columns under one camera. */
+  const ODD: PodViews = { columns: 2, pods: { upper: [1, 12] } }
 
   it('a Home\'s views are the default everywhere, with the boxes measured on one', () => {
     expect(cameraSlots('upper', HOME_VIEWS)).toEqual(cameraSlots('upper'))
@@ -73,9 +75,38 @@ describe('pod regions on a unit that isn\'t a Home', () => {
     expect(defaultRegions('lower', STUDIO)).toEqual({})
   })
 
-  it('lays unmeasured pods out on a grid of the tower\'s columns, across then down, apart and inside the frame', () => {
+  it('puts each of a Studio\'s cups inside its own box, the left column\'s on odd pods and the right column\'s beside them', () => {
     const boxes = defaultRegions('upper', STUDIO)
+    expect(boxes).toBe(STUDIO_REGIONS)
     expect(Object.keys(boxes).map(Number)).toEqual(cameraSlots('upper', STUDIO))
+    expect(STUDIO_CUPS).toHaveLength(16)
+    // Pod 2's cup opens past the right edge and pod 3's sits at the left one: their boxes are clamped to the frame.
+    const atEdge = [2, 3]
+    STUDIO_CUPS.forEach(([px, py], i) => {
+      const slot = i + 1
+      const [x, y] = [px / STUDIO_REF.width, py / STUDIO_REF.height]
+      const own = boxes[slot]
+      if (!own) throw new Error(`no box for ${slot}`)
+      expect(inside(x, y, own), `pod ${slot}'s cup in its box`).toBe(true)
+      expect(inside(x, y, { x: own.x + own.w / 3, y: own.y + own.h / 3, w: own.w / 3, h: own.h / 3 }) || atEdge.includes(slot), `pod ${slot}'s cup in the middle of its box`).toBe(true)
+      for (const [other, r] of Object.entries(boxes)) {
+        if (Number(other) === slot) continue
+        expect(inside(x, y, { x: r.x + r.w / 3, y: r.y + r.h / 3, w: r.w / 3, h: r.h / 3 }), `pod ${slot} in ${other}'s middle`).toBe(false)
+      }
+      expect(own.x >= 0 && own.y >= 0 && own.x + own.w <= 1 && own.y + own.h <= 1).toBe(true)
+    })
+    // On every row the right column's cup is to the right of the left column's, and the two draw together down the frame.
+    const gap = (row: number) => (STUDIO_CUPS[row * 2 + 1]?.[0] ?? 0) - (STUDIO_CUPS[row * 2]?.[0] ?? 0)
+    for (let row = 0; row < 8; row++) expect(gap(row), `row ${row}`).toBeGreaterThan(0)
+    expect(gap(0)).toBeGreaterThan(gap(7) * 2)
+    // The cups get smaller down the frame, as the camera looks down the tower.
+    expect(boxes[1]?.w).toBeGreaterThan((boxes[15]?.w ?? 1) * 2)
+    expect(boxes[2]?.w).toBeGreaterThan((boxes[16]?.w ?? 1) * 2)
+  })
+
+  it('lays unmeasured pods out on a grid of the tower\'s columns, across then down, apart and inside the frame', () => {
+    const boxes = defaultRegions('upper', ODD)
+    expect(Object.keys(boxes).map(Number)).toEqual(cameraSlots('upper', ODD))
     const centre = (slot: number) => {
       const r = boxes[slot]
       if (!r) throw new Error(`no box for ${slot}`)
@@ -86,14 +117,15 @@ describe('pod regions on a unit that isn\'t a Home', () => {
     expect(centre(2)[0]).toBeCloseTo(0.75)
     expect(centre(1)[1]).toBeCloseTo(centre(2)[1])
     expect(centre(3)[1]).toBeGreaterThan(centre(1)[1])
-    expect(centre(16)).toEqual([expect.closeTo(0.75), expect.closeTo(15 / 16)])
+    expect(centre(12)).toEqual([expect.closeTo(0.75), expect.closeTo(11 / 12)])
     const all = Object.values(boxes)
     for (const r of all) {
       expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= 1 && r.y + r.h <= 1).toBe(true)
       expect(all.filter(o => o !== r).every(o => o.x >= r.x + r.w || r.x >= o.x + o.w || o.y >= r.y + r.h || r.y >= o.y + o.h)).toBe(true)
     }
-    // Not a Home's boxes: nothing was measured on this frame.
+    // Neither a Home's boxes nor a Studio's: nothing was measured on this frame.
     expect(boxes[1]).not.toEqual(DEFAULT_REGIONS.upper[1])
+    expect(boxes[1]).not.toEqual(STUDIO_REGIONS[1])
   })
 
   it('a Home seen by one camera, or on other columns, has no measured boxes to borrow', () => {
