@@ -402,7 +402,8 @@ rotate = 90        # 0, 90, 180 or 270, clockwise (fswebcam --rotate)
 `rotate` is there because a Studio's camera is mounted on its side, and the stock
 firmware turns its photos by 90°. Only the saved still is turned. The raw frame
 that hald inspects is not. Restart `hald` and core after changing the list: HomeKit
-builds its accessories once, when core starts.
+builds its accessories once, when core starts. If the Home app still lists a camera
+you removed, switch HomeKit off and on in Settings.
 
 ## Restart camera
 
