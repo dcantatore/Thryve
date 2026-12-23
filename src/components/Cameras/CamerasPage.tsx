@@ -155,6 +155,8 @@ function CameraCard({ camera, frames, failure, now, pending, restarting, lastRes
   const idx = player.index
   const [zoom, setZoom] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  // A still taller than it is wide, from a camera hal.toml turns (`rotate`), is shown whole. The frame would crop nearly half of it.
+  const [upright, setUpright] = useState(false)
   const { show } = useToast()
   const i = idx ?? Math.max(0, frames.length - 1)
   const frame = frames[i]
@@ -180,7 +182,7 @@ function CameraCard({ camera, frames, failure, now, pending, restarting, lastRes
               </div>
             )
           : frame
-            ? <img src={player.src({ id: frame.id, src: srcOf(frame) })} alt={`${camera} camera at ${frame.ts}`} className="size-full object-cover" />
+            ? <img src={player.src({ id: frame.id, src: srcOf(frame) })} alt={`${camera} camera at ${frame.ts}`} className={cn('size-full', upright ? 'object-contain' : 'object-cover')} onLoad={e => setUpright(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)} />
             : <span className="font-mono text-xs text-pod-empty">No frames yet</span>}
         <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-md bg-app/80 px-2 py-1 text-[11px] text-fg">
           <span className={cn('size-1.5 rounded-full', failure ? 'bg-pod-attention' : 'bg-pod-ok')} />
@@ -306,7 +308,7 @@ function CameraCard({ camera, frames, failure, now, pending, restarting, lastRes
 
       {zoom && frame && (
         <Modal open onClose={() => setZoom(false)} title={`${cam.name} camera · ${fmtStamp(frame.ts)}`} width={960}>
-          <img src={player.src({ id: frame.id, src: srcOf(frame) })} alt={`${camera} camera at ${frame.ts}`} className="w-full rounded-ctl" />
+          <img src={player.src({ id: frame.id, src: srcOf(frame) })} alt={`${camera} camera at ${frame.ts}`} className={cn('rounded-ctl', upright ? 'mx-auto max-h-[80vh]' : 'w-full')} />
         </Modal>
       )}
     </div>
