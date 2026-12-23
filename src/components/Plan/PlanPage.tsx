@@ -2,7 +2,7 @@ import { keepPreviousData } from '@tanstack/react-query'
 import { ArrowLeftRight, Box, EyeOff, LayoutGrid, LoaderCircle, Minus, Pencil, Plus, Sprout } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
-import { ZONE_COLOR, zoneChipStyle } from '@/src/components/Grow/lightZones'
+import { towerModel, ZONE_COLOR, zoneChipStyle } from '@/src/components/Grow/lightZones'
 import { thinText } from '@/src/components/Grow/PlantCare'
 import { PlantThumb, podForm } from '@/src/components/Grow/PlantThumb'
 import { SwapBanner, SwapProgress } from '@/src/components/Grow/SwapBanner'
@@ -13,6 +13,7 @@ import { useSwapPods } from '@/src/components/Grow/useSwapPods'
 import { Button, Card, CardHeader, GhostIcon, InlineError, SectionLabel } from '@/src/components/ds/core'
 import { SegmentedControl, TextField } from '@/src/components/ds/forms'
 import { PageHeader } from '@/src/components/ds/layout'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { plantFacts } from '@/src/plants/catalog'
 import { trpc } from '@/src/utils/trpc'
 import { CustomPlantDialog, type EditablePlant } from '@/src/components/Plan/CustomPlantDialog'
@@ -207,7 +208,10 @@ export function planPods(slots: Slot[], bySlot: Map<number, Assignment>, planted
 
 export function PlanPage() {
   const utils = trpc.useUtils()
-  const [model, setModel] = useState<Model>('home')
+  // The page opens on the Gardyn this unit is set up as; the switch still plans for the other one.
+  const { layout: unitLayout } = useUnitLayout()
+  const [chosen, setModel] = useState<Model | null>(null)
+  const model: Model = chosen ?? (unitLayout ? towerModel(unitLayout.pods, unitLayout.columns) : 'home')
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<Category | 'all'>('all')
   const [picks, setPicks] = useState<Record<string, number>>({})

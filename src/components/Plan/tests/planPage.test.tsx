@@ -43,6 +43,8 @@ const { state, calls, invalidate } = vi.hoisted(() => ({
     lastLayout: undefined as unknown,
     /** The options the layout query was last given. */
     layoutOptions: undefined as undefined | { enabled?: boolean },
+    /** What `unit.get` answers; unset, the unit hasn't answered. */
+    unit: undefined as unknown,
   },
   calls: { catalog: vi.fn(), layout: vi.fn(), save: vi.fn(), apply: vi.fn(), remove: vi.fn(), addPlant: vi.fn(), updatePlant: vi.fn(), removePlant: vi.fn(), swapPods: vi.fn(), updatePod: vi.fn() },
   invalidate: vi.fn(),
@@ -69,6 +71,8 @@ vi.mock('@/src/utils/trpc', async () => {
   return {
     trpc: {
       useUtils: () => ({ planner: { invalidate, plans: { invalidate } }, grow: { invalidate, pods: { cancel: async () => undefined, getData: () => undefined, setData: () => undefined } }, vision: { seenEmpty: { invalidate } } }),
+      // Unset in most tests: the unit hasn't answered, so the page opens on a Home.
+      unit: { get: { useQuery: () => ({ data: state.unit }) } },
       planner: {
         zones: { useQuery: ({ model }: { model: Model }) => ({ data: state.loading ? undefined : { ...MODELS[model], slots: slots(model), counts: zoneCounts(model) } }) },
         catalog: { useQuery: (i: { q?: string, category?: string }) => {
@@ -141,6 +145,7 @@ beforeEach(() => {
   state.custom = []
   state.layoutPending = false
   state.loading = false
+  state.unit = undefined
   state.podsPending = false
   state.seen = []
   state.updateFails = null
@@ -218,6 +223,18 @@ describe('PlanPage', () => {
     fireEvent.click(cell(8))
     expect(marked()).toEqual([4, 8])
     expect(within(screen.getByRole('complementary', { name: 'Pod 8' })).getByText('Suggested: Swap Jalapeño in pod 4 with Butterhead in pod 8 — Butterhead gets its ideal medium light.')).toBeTruthy()
+  })
+
+  it('opens on the Gardyn the unit is set up as, and still switches to the other', () => {
+    state.unit = { layout: { pods: 16, columns: 2, cameras: [{ name: 'upper', pods: [1, 16] }] }, model: { selected: 'studio_2', suggested: 'studio_2', suggestedWhy: '' } }
+    render(<PlanPage />)
+    expect(screen.getByRole('tab', { name: 'Studio · 16' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText(/0 planned · 16 empty/)).toBeTruthy()
+    expect(screen.getByText('High 5')).toBeTruthy()
+    expect(calls.layout).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'studio' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Home · 30' }))
+    expect(screen.getByText(/0 planned · 30 empty/)).toBeTruthy()
+    expect(screen.getByText('High 12')).toBeTruthy()
   })
 
   it('switches to the Studio grid', () => {
