@@ -9,6 +9,7 @@ import type { EventBus } from '../lib/eventBus'
 import type { AnalysisRow, Capture, Store } from '../store/types'
 import { deviceAnalyzers, info, type AnalyzerInfo } from './analyzer'
 import { DAMAGED, inlineExecutor, type Executor, type JobOutput } from './execute'
+import { storeViews } from '../unit/layout'
 import { podRegions } from './regions'
 
 export interface AnalysisServiceOptions {
@@ -141,7 +142,8 @@ export class AnalysisService {
     try {
       const settings = this.o.store.settings.get()
       const opts = { artifacts: settings.analysisArtifacts }
-      const regions = podRegions(capture.camera, settings.podRegions)
+      const views = storeViews(this.o.store)
+      const regions = podRegions(capture.camera, settings.podRegions, views)
       const out = await this.executor({ bytes, camera: capture.camera, regions, analyzers, opts })
       if (out === DAMAGED) {
         await this.forget(capture)

@@ -14,7 +14,9 @@ import { boxesOff } from '../../vision/boxesOff'
 import { steadyBoxes } from '../../vision/boxSuggestions'
 import { seenEmpty } from '../../vision/seenEmpty'
 import { suggestLabel, type Suggestion } from '../../vision/suggestLabel'
-import { CAMERAS, cameraOf, cameraSlots, clampRegion, DEFAULT_REGIONS, podRegions, type Camera, type PodRegions, type RegionCalibration } from '../../vision/regions'
+import { CAMERAS, cameraOf, cameraSlots, clampRegion, defaultRegions, podRegions, type Camera, type PodRegions, type PodViews, type RegionCalibration } from '../../vision/regions'
+import { storeViews } from '../../unit/layout'
+import { MAX_PODS } from '../../unit/models'
 import type { Context } from '../context'
 import { publicProcedure, router } from '../trpc'
 
@@ -105,9 +107,9 @@ const CameraRegions = z.object({
 type OwnRegions = NonNullable<RegionCalibration[Camera]>
 
 /** One camera's boxes as rows, each marked moved when it isn't the measured default; removed boxes are listed apart, and the dot codes' boxes too. */
-function regionRows(camera: Camera, own: OwnRegions | undefined, measured: PodBoxRead[]) {
-  const boxes = podRegions(camera, { [camera]: own })
-  const slots = cameraSlots(camera)
+function regionRows(camera: Camera, own: OwnRegions | undefined, measured: PodBoxRead[], views: PodViews) {
+  const boxes = podRegions(camera, { [camera]: own }, views)
+  const slots = cameraSlots(camera, views)
   return {
     camera,
     calibrated: !!own && Object.keys(own).length > 0,
@@ -179,7 +181,7 @@ function suggestionsFor(ctx: Context, captureId: string, shot: Shot): Map<number
   const version = Math.max(0, ...rows.map(r => r.version))
   const model = new Map(rows.filter(r => r.version === version).map(r => [r.slot, r.detail]))
   const out = new Map<number, Suggestion>()
-  for (const slot of cameraSlots(shot.camera)) {
+  for (const slot of cameraSlots(shot.camera, storeViews(ctx.store))) {
     if (dismissed.has(slot)) continue
     const pod = inPhoto(pods.get(slot), day)
     const l = last.get(slot)
@@ -198,7 +200,7 @@ function suggestionsFor(ctx: Context, captureId: string, shot: Shot): Map<number
 /** A photo's time and camera, refusing a pod the photo's camera doesn't see. */
 function podShot(ctx: Context, captureId: string, slot: number): Shot {
   const shot = shotOf(ctx, captureId)
-  if (cameraOf(slot) !== shot.camera) throw new TRPCError({ code: 'BAD_REQUEST', message: `pod ${slot} is not on the ${shot.camera} camera` })
+  if (cameraOf(slot, storeViews(ctx.store)) !== shot.camera) throw new TRPCError({ code: 'BAD_REQUEST', message: `pod ${slot} is not on the ${shot.camera} camera` })
   return shot
 }
 
@@ -228,7 +230,7 @@ export const visionRouter = router({
     .meta({ openapi: { method: 'GET', path: '/vision/pods', tags: ['vision'], summary: 'Per-pod green-area trend from the primary analyser' } })
     .input(z.object({ analyzer: z.string().optional() }).optional())
     .output(z.array(Trend))
-    .query(({ ctx, input }) => podTrends(ctx.store, 30, input?.analyzer)),
+    .query(({ ctx, input }) => podTrends(ctx.store, Math.max(MAX_PODS, ctx.store.pods.list().length), input?.analyzer)),
   boxesOff: publicProcedure
     .meta({ openapi: { method: 'GET', path: '/vision/boxes-off', tags: ['vision'], summary: 'Pod boxes that look off their pod: a suggestion dismissed on two photos or more this week while the box is still the measured default' } })
     .output(z.array(z.object({ camera: CameraName, slot: z.number(), photos: z.number() })))
@@ -249,7 +251,7 @@ export const visionRouter = router({
     .output(z.array(z.object({ slot: z.number(), points: z.array(z.object({ ts: z.string(), green: z.number() })) })))
     .query(({ ctx, input }) => {
       const analyzer = ctx.store.settings.get().primaryAnalyzer
-      return Array.from({ length: 30 }, (_, i) => ({
+      return Array.from({ length: Math.max(MAX_PODS, ctx.store.pods.list().length) }, (_, i) => ({
         slot: i + 1,
         points: ctx.store.analyses.series({ analyzer, slot: i + 1, metric: 'green_fraction', limit: input?.limit ?? 200 }).map(p => ({ ts: p.ts, green: p.value })),
       })).filter(s => s.points.length > 0)
@@ -377,7 +379,7 @@ export const visionRouter = router({
     .query(({ ctx, input }) => [...suggestionsFor(ctx, input.captureId, shotOf(ctx, input.captureId))].map(([slot, s]) => ({ slot, ...s }))),
   acceptSuggestions: publicProcedure
     .meta({ openapi: { method: 'POST', path: '/vision/captures/{captureId}/suggestions/accept', tags: ['vision'], summary: 'Accept the rest (#261): save every unlabelled pod\'s suggestion in one capture as accepted, or only those in `slots`; pods with no suggestion, or a dismissed one, stay unlabelled' } })
-    .input(z.object({ captureId: z.string(), slots: z.array(z.number().int().min(1).max(30)).max(15).optional() }))
+    .input(z.object({ captureId: z.string(), slots: z.array(z.number().int().min(1).max(30)).max(MAX_PODS).optional() }))
     .output(z.object({ captureId: z.string(), slots: z.array(z.number()) }))
     .mutation(({ ctx, input }) => {
       const shot = shotOf(ctx, input.captureId)
@@ -491,14 +493,18 @@ export const visionRouter = router({
     .query(({ ctx }) => {
       const own = ctx.store.settings.get().podRegions
       const measured = ctx.store.podCodes.boxes()
-      return CAMERAS.map(c => regionRows(c, own?.[c], measured))
+      const views = storeViews(ctx.store)
+      // A camera with no pods to see (a Studio has no lower one) has no boxes to list.
+      return CAMERAS.filter(c => views.pods[c]).map(c => regionRows(c, own?.[c], measured, views))
     }),
   setRegions: publicProcedure
     .meta({ openapi: { method: 'PUT', path: '/vision/regions/{camera}', tags: ['vision'], summary: 'Calibrate one camera\'s pod boxes; boxes left out keep their defaults, removed ones aren\'t scored, and null resets the camera' } })
-    .input(z.object({ camera: CameraName, regions: z.array(Region).max(15).nullable(), removed: z.array(z.number().int()).max(15).optional() }))
+    .input(z.object({ camera: CameraName, regions: z.array(Region).max(MAX_PODS).nullable(), removed: z.array(z.number().int()).max(MAX_PODS).optional() }))
     .output(CameraRegions)
     .mutation(({ ctx, input }) => {
-      const slots = cameraSlots(input.camera)
+      const views = storeViews(ctx.store)
+      const slots = cameraSlots(input.camera, views)
+      const defaults = defaultRegions(input.camera, views)
       const stray = [...(input.regions ?? []).map(r => r.slot), ...(input.removed ?? [])].find(s => !slots.includes(s))
       if (stray !== undefined) throw new TRPCError({ code: 'BAD_REQUEST', message: `pod ${stray} is not on the ${input.camera} camera` })
       const own: OwnRegions = {}
@@ -507,7 +513,7 @@ export const visionRouter = router({
       for (const { slot, ...box } of input.regions ?? []) {
         if (own[slot] === null) continue
         const r = clampRegion(box)
-        const d = DEFAULT_REGIONS[input.camera][slot] as PodRegions[number]
+        const d = defaults[slot] as PodRegions[number]
         // A box put back where it started is a default again, not a calibration.
         if (r.x !== d.x || r.y !== d.y || r.w !== d.w || r.h !== d.h) own[slot] = r
       }
@@ -515,6 +521,6 @@ export const visionRouter = router({
       const all = Object.fromEntries(Object.keys(own).length > 0 ? [...others, [input.camera, own]] : others)
       ctx.store.settings.update({ podRegions: Object.keys(all).length > 0 ? all : null })
       ctx.events.emit({ kind: 'mutation', path: 'regions' })
-      return regionRows(input.camera, own, ctx.store.podCodes.boxes())
+      return regionRows(input.camera, own, ctx.store.podCodes.boxes(), views)
     }),
 })

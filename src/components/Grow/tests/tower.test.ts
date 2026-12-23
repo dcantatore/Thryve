@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { ageDays, plantForm, plantScale, podPlaces, towerShape } from '../towerLayout'
+import { ageDays, defaultColumns, plantForm, plantScale, podPlaces, towerShape } from '../towerLayout'
 import { createTower, DARK_PALETTE, LIGHT_PALETTE, type PodState } from '../towerScene'
 import { ZONE_COLOR } from '../lightZones'
 
@@ -17,6 +17,20 @@ describe('tower layout', () => {
 
   it('gives a Studio\'s 16 pods two columns of 8', () => {
     expect(towerShape(16)).toMatchObject({ columns: 2, rows: 8 })
+  })
+
+  it('takes its columns from the pod count unless the unit was set up with its own', () => {
+    expect([defaultColumns(30), defaultColumns(17), defaultColumns(16), defaultColumns(1)]).toEqual([3, 3, 2, 2])
+    expect(towerShape(30, 3)).toEqual(towerShape(30))
+    expect(towerShape(16, 2)).toEqual(towerShape(16))
+    // 20 pods on two columns, 12 on three, 6 on one.
+    expect(towerShape(20, 2)).toMatchObject({ columns: 2, rows: 10 })
+    expect(towerShape(12, 3)).toMatchObject({ columns: 3, rows: 4 })
+    expect(towerShape(6, 1)).toMatchObject({ columns: 1, rows: 6, columnX: [0] })
+    const places = podPlaces(20, 2)
+    expect(places).toHaveLength(20)
+    expect(places.map(p => [p.column, p.row]).slice(0, 3)).toEqual([[0, 0], [1, 0], [0, 1]])
+    expect(new Set(places.map(p => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)).size).toBe(20)
   })
 
   it('alternates pods either side of each column, every column starting on the right as Gardyn draws them', () => {
@@ -76,6 +90,13 @@ describe('tower scene', () => {
     tower.root.children.find(o => o instanceof THREE.Group && o.userData.slot === slot) as THREE.Group
   const collarColor = (tower: ReturnType<typeof createTower>, slot: number) =>
     `#${((podGroup(tower, slot).children[1] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHexString()}`
+
+  it('builds a tower set up with its own columns', () => {
+    const tower = createTower(THREE, 20, DARK_PALETTE, 2)
+    expect(tower.shape).toMatchObject({ columns: 2, rows: 10 })
+    expect(new Set(tower.pickables.map(o => tower.slotOf(o)).filter(s => s !== null)).size).toBe(20)
+    tower.dispose()
+  })
 
   it('builds a cup and plant per slot, every pickable naming its slot', () => {
     const tower = createTower(THREE, 30)

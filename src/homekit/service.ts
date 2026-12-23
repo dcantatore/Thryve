@@ -140,6 +140,14 @@ export class HomeKitService implements HomeKitControl {
     return this.transition(() => this.rotate('reset from Settings'))
   }
 
+  rebuild(): Promise<HomeKitStatus> {
+    return this.transition(async () => {
+      if (!this.published) return
+      await this.stopBridge()
+      await this.start()
+    })
+  }
+
   seedProbe(): HomeKitSeedProbe {
     const { resolved, sources } = probeSeeds(this.seed)
     const id = this.ids.read()

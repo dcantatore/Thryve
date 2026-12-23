@@ -10,7 +10,7 @@ import type { AutomationRule } from '../autopilot/types'
 import * as t from '../db/schema'
 import { downsample, pointKey, windowed } from './memory'
 import type { ActuatorEvent, AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, RecordedActuator, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
-import { DEFAULT_SETTINGS, LAST_POST_WRITE_MS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
+import { DEFAULT_SETTINGS, LAST_POST_WRITE_MS, NURSERY_PODS, POD_LABELS, podHolds, podsAwaited, PodsInUse, profileKey } from './types'
 
 export interface SqliteStoreOptions {
   /** File path or ':memory:'. */
@@ -74,8 +74,11 @@ export class SqliteStore implements Store {
   private seed(podCount: number) {
     const now = new Date().toISOString()
     this.db.insert(t.deviceSettings).values({ id: 1, ...DEFAULT_SETTINGS, updatedAt: now }).onConflictDoNothing().run()
-    for (let slot = 1; slot <= podCount; slot++) {
-      this.db.insert(t.pods).values({ slot, status: 'empty', notes: '', updatedAt: now, statusSince: now }).onConflictDoNothing().run()
+    // Only a card with no pods yet: a tower set up with fewer (a Studio's 16) must not grow back at the next start.
+    if (!this.db.select({ n: sql<number>`count(*)` }).from(t.pods).get()?.n) {
+      for (let slot = 1; slot <= podCount; slot++) {
+        this.db.insert(t.pods).values({ slot, status: 'empty', notes: '', updatedAt: now, statusSince: now }).onConflictDoNothing().run()
+      }
     }
     for (let slot = 1; slot <= NURSERY_PODS; slot++) {
       this.db.insert(t.nurseryPods).values({ slot, updatedAt: now }).onConflictDoNothing().run()
@@ -199,6 +202,16 @@ export class SqliteStore implements Store {
       if (!r) throw new Error(`no pod ${slot}`)
       return r
     },
+    resize: (count: number, ts: string): Pod[] => this.sqlite.transaction(() => {
+      const held = this.pods.list().filter(p => p.slot > count && podHolds(p)).map(p => p.slot)
+      const awaited = podsAwaited(this.nursery.list(), count)
+      if (held.length || awaited.length) throw new PodsInUse(held, awaited)
+      this.db.delete(t.pods).where(gt(t.pods.slot, count)).run()
+      for (let slot = 1; slot <= count; slot++) {
+        this.db.insert(t.pods).values({ slot, status: 'empty', notes: '', updatedAt: ts, statusSince: ts }).onConflictDoNothing().run()
+      }
+      return this.pods.list()
+    })(),
   }
 
   nursery = {

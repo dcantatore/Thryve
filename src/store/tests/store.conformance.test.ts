@@ -9,7 +9,7 @@ import { createEventBus } from '../../lib/eventBus'
 import { Recorder } from '../../telemetry/recorder'
 import { MemoryStore } from '../memory'
 import { defaultMigrationsFolder, MAX_HELD_TELEMETRY, SqliteStore } from '../sqlite'
-import { LAST_POST_WRITE_MS } from '../types'
+import { LAST_POST_WRITE_MS, PodsInUse } from '../types'
 import type { AnalysisRow, PodLabel, PodLabelValue, Store, TelemetryPoint } from '../types'
 
 const impls: [string, () => Store][] = [
@@ -202,6 +202,78 @@ for (const [name, make] of impls) {
       store.nursery.update(4, { trigger: 'date', triggerSlot: null, triggerDate: '2027-01-10' }, 't2')
       expect(store.nursery.list().find(x => x.slot === 4)).toMatchObject({ plant: 'Sage', trigger: 'date', triggerSlot: null, triggerDate: '2027-01-10', updatedAt: 't2' })
       expect(() => store.nursery.update(11, {}, 't')).toThrow(/no nursery pod 11/)
+    })
+
+    it('pods: a tower made smaller loses its empty pods past the count, and gains empty ones when it grows', () => {
+      store = make()
+      store.pods.update(7, { plant: 'Basil', status: 'growing' }, '2026-12-01T00:00:00Z')
+      const studio = store.pods.resize(16, '2026-12-02T00:00:00Z')
+      expect(studio.map(p => p.slot)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1))
+      expect(store.pods.list()).toHaveLength(16)
+      // A pod it keeps is untouched.
+      expect(studio[6]).toMatchObject({ slot: 7, plant: 'Basil', status: 'growing', updatedAt: '2026-12-01T00:00:00Z' })
+      expect(() => store.pods.update(17, {}, 't')).toThrow()
+
+      const home = store.pods.resize(30, '2026-12-03T00:00:00Z')
+      expect(home).toHaveLength(30)
+      expect(home[16]).toMatchObject({ slot: 17, plant: null, status: 'empty', notes: '', statusSince: '2026-12-03T00:00:00Z' })
+      expect(home[6]).toMatchObject({ plant: 'Basil', status: 'growing' })
+      // The same size again changes nothing.
+      expect(store.pods.resize(30, '2026-12-04T00:00:00Z')).toEqual(home)
+    })
+
+    it('pods: a tower is not made smaller while a pod it would lose holds something', () => {
+      store = make()
+      store.pods.update(18, { plant: 'Mint', status: 'growing' }, 't')
+      store.pods.update(22, { status: 'seeded' }, 't')
+      store.pods.update(29, { notes: 'cracked cup' }, 't')
+      store.pods.update(3, { plant: 'Kale', status: 'growing' }, 't')
+      const before = store.pods.list()
+      let refused: unknown
+      try {
+        store.pods.resize(16, 't2')
+      }
+      catch (e) {
+        refused = e
+      }
+      expect(refused).toBeInstanceOf(PodsInUse)
+      expect((refused as PodsInUse).slots).toEqual([18, 22, 29])
+      expect(store.pods.list()).toEqual(before)
+      // Emptied, they go.
+      for (const slot of [18, 22]) store.pods.update(slot, { plant: null, status: 'empty' }, 't3')
+      store.pods.update(29, { notes: '' }, 't3')
+      expect(store.pods.resize(16, 't4')).toHaveLength(16)
+      expect(store.pods.list()[2]).toMatchObject({ slot: 3, plant: 'Kale' })
+    })
+
+    it('pods: a tower is not made smaller while a nursery seedling is headed for a pod it would lose', () => {
+      store = make()
+      store.nursery.update(2, { plant: 'Sage', status: 'seeded', targetSlot: 22, trigger: 'harvest', triggerSlot: 25 }, 't')
+      store.nursery.update(3, { plant: 'Dill', status: 'planned', targetSlot: 9 }, 't')
+      const before = store.pods.list()
+      let refused: unknown
+      try {
+        store.pods.resize(16, 't2')
+      }
+      catch (e) {
+        refused = e
+      }
+      expect(refused).toBeInstanceOf(PodsInUse)
+      expect([(refused as PodsInUse).slots, (refused as PodsInUse).awaited]).toEqual([[], [22, 25]])
+      expect(store.pods.list()).toEqual(before)
+      // Aimed at a pod the smaller tower keeps, nothing holds it back.
+      store.nursery.update(2, { targetSlot: 12, triggerSlot: null }, 't3')
+      expect(store.pods.resize(16, 't4')).toHaveLength(16)
+      expect(store.nursery.list().find(n => n.slot === 3)).toMatchObject({ plant: 'Dill', targetSlot: 9 })
+    })
+
+    it('settings: the tower layout is unset until a model is picked, and round-trips', () => {
+      store = make()
+      expect(store.settings.get().unitLayout).toBeNull()
+      store.settings.update({ unitLayout: { columns: 2, cameras: ['upper'] } })
+      expect(store.settings.get().unitLayout).toEqual({ columns: 2, cameras: ['upper'] })
+      store.settings.update({ unitLayout: null })
+      expect(store.settings.get().unitLayout).toBeNull()
     })
 
     it('captures list newest first and prune keeps N', () => {
@@ -697,6 +769,48 @@ for (const [name, make] of impls) {
 }
 
 describe('SqliteStore on disk', () => {
+  it('keeps a tower set up with fewer pods that size across a restart', () => {
+    const root = mkdtempSync(join(tmpdir(), 'store-'))
+    const url = join(root, 'core.db')
+    try {
+      const first = new SqliteStore({ url })
+      try {
+        expect(first.pods.list()).toHaveLength(30)
+        first.pods.update(4, { plant: 'Basil', status: 'growing' }, '2026-12-01T00:00:00Z')
+        first.pods.resize(16, '2026-12-02T00:00:00Z')
+        first.settings.update({ unitLayout: { columns: 2, cameras: ['upper'] } })
+      }
+      finally { first.close() }
+      const second = new SqliteStore({ url })
+      try {
+        expect(second.pods.list()).toHaveLength(16)
+        expect(second.pods.list()[3]).toMatchObject({ slot: 4, plant: 'Basil' })
+        expect(second.settings.get().unitLayout).toEqual({ columns: 2, cameras: ['upper'] })
+      }
+      finally { second.close() }
+    }
+    finally { rmSync(root, { recursive: true, force: true }) }
+  })
+
+  it('still fills the sprouting tray of a database that has its pods', () => {
+    const root = mkdtempSync(join(tmpdir(), 'store-'))
+    const url = join(root, 'core.db')
+    try {
+      new SqliteStore({ url }).close()
+      // As a database from before the tray: its pods are there, the tray's rows are not.
+      const db = new Database(url)
+      db.prepare('DELETE FROM nursery_pods').run()
+      db.close()
+      const store = new SqliteStore({ url })
+      try {
+        expect(store.pods.list()).toHaveLength(30)
+        expect(store.nursery.list()).toHaveLength(10)
+      }
+      finally { store.close() }
+    }
+    finally { rmSync(root, { recursive: true, force: true }) }
+  })
+
   it('migrates pod_growth into analysis_results as green-threshold@1', () => {
     const root = mkdtempSync(join(tmpdir(), 'store-'))
     const url = join(root, 'core.db')

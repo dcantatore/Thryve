@@ -32,8 +32,13 @@ export interface TowerShape {
   columnX: number[]
 }
 
-export function towerShape(podCount: number): TowerShape {
-  const columns = podCount > 16 ? 3 : 2
+/** The columns a tower of this many pods has unless it was set up otherwise: a Home's three, or a Studio's two for 16 or fewer. */
+export function defaultColumns(podCount: number): number {
+  return podCount > 16 ? 3 : 2
+}
+
+/** The tower for `podCount` pods. `columns` is for a unit set up as neither a Home nor a Studio. */
+export function towerShape(podCount: number, columns: number = defaultColumns(podCount)): TowerShape {
   const rows = Math.ceil(podCount / columns)
   const baseTop = 0.3
   const pitch = 0.115
@@ -46,8 +51,8 @@ export function towerShape(podCount: number): TowerShape {
 /** Which side of its column's spine a pod in this row leans out to: every column starts on the right and alternates, as Gardyn's light-zone diagrams draw them. */
 export const podSide = (row: number): -1 | 1 => (row % 2 === 0 ? 1 : -1)
 
-export function podPlaces(podCount: number): PodPlace[] {
-  const shape = towerShape(podCount)
+export function podPlaces(podCount: number, columns?: number): PodPlace[] {
+  const shape = towerShape(podCount, columns)
   return Array.from({ length: podCount }, (_, i) => {
     const row = Math.floor(i / shape.columns)
     const column = i % shape.columns

@@ -50,6 +50,12 @@ export interface DeviceSettings {
   mirrorAccessKeyId: string | null
   mirrorSecretAccessKey: string | null
   autopilotEnabled: boolean
+  /**
+   * The tower as the owner set it up when they picked the unit's model (ADR-0037): its columns, and
+   * the cameras the pods are shared between. Null until they pick one, which keeps a Home's layout.
+   * Changed only through `unit.setModel`; the pod count is the pods themselves.
+   */
+  unitLayout: UnitLayoutSetting | null
   /** HomeKit bridge (ADR 0023); off until turned on in Settings. Changed only through `homekit.setEnabled`. */
   homekitEnabled: boolean
   /** False until the owner picks Welcome → Set up a new garden, or restores a backup. */
@@ -66,6 +72,11 @@ export interface DeviceSettings {
   /** Event groups that notify; null = the defaults. */
   notifyGroups: string[] | null
   updatedAt: string
+}
+
+export interface UnitLayoutSetting {
+  columns: number
+  cameras: Array<'upper' | 'lower'>
 }
 
 export interface LightSetpoint {
@@ -175,6 +186,29 @@ export interface Pod {
   statusSince: string | null
   /** The last time the pod was cut (ADR-0022). */
   lastHarvestAt: string | null
+}
+
+/** Whether a pod has anything to lose: a plant, a status other than empty, or a note. */
+export function podHolds(p: Pick<Pod, 'plant' | 'status' | 'notes'>): boolean {
+  return p.status !== 'empty' || !!p.plant || p.notes.trim() !== ''
+}
+
+/** The tower pods past `count` a nursery seedling is headed for or waits on, in order. */
+export function podsAwaited(nursery: Pick<NurseryPod, 'targetSlot' | 'triggerSlot'>[], count: number): number[] {
+  const slots = nursery.flatMap(n => [n.targetSlot, n.triggerSlot]).filter((s): s is number => s !== null && s > count)
+  return [...new Set(slots)].sort((a, b) => a - b)
+}
+
+/**
+ * A tower can't be made smaller while the pods it would lose hold something
+ * (`slots`), or while a nursery seedling is headed for one of them (`awaited`).
+ */
+export class PodsInUse extends Error {
+  readonly name = 'PodsInUse'
+  constructor(readonly slots: number[], readonly awaited: number[] = []) {
+    const all = [...new Set([...slots, ...awaited])].sort((a, b) => a - b)
+    super(`pod${all.length === 1 ? '' : 's'} ${all.join(', ')} still in use`)
+  }
 }
 
 /** Pods in the sprouting tray (the planner's `nursery` model). */
@@ -465,6 +499,12 @@ export interface Store {
     list(): Pod[]
     /** A changed status also moves `statusSince` to `ts`. */
     update(slot: number, patch: Partial<Omit<Pod, 'slot' | 'updatedAt' | 'statusSince'>>, ts: string): Pod
+    /**
+     * Make the tower hold `count` pods: slots it gains start empty, slots past `count` go.
+     * Throws `PodsInUse`, changing nothing, while a slot that would go holds something or
+     * a nursery seedling is headed for it.
+     */
+    resize(count: number, ts: string): Pod[]
   }
   /** The sprouting tray: `NURSERY_PODS` slots, seeded empty. */
   nursery: {
@@ -696,6 +736,7 @@ export const DEFAULT_SETTINGS: Omit<DeviceSettings, 'updatedAt'> = {
   mirrorAccessKeyId: null,
   mirrorSecretAccessKey: null,
   autopilotEnabled: true,
+  unitLayout: null,
   homekitEnabled: false,
   setupComplete: false,
   notifyTarget: 'off',

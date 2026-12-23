@@ -24,17 +24,31 @@ export type RegionCalibration = Partial<Record<Camera, Record<number, Rect | nul
 
 export const CAMERAS: Camera[] = ['upper', 'lower']
 
-/** The slots a camera sees. */
-export function cameraSlots(camera: Camera): number[] {
-  const first = camera === 'upper' ? 1 : 16
-  return Array.from({ length: 15 }, (_, i) => first + i)
+/**
+ * Which pods each camera sees, as its first and last slot, and the tower's
+ * columns. It comes from the model the unit is set up as (src/unit/layout.ts).
+ * A camera with no entry sees none.
+ */
+export interface PodViews {
+  columns: number
+  pods: Partial<Record<Camera, [number, number]>>
 }
 
-/** The camera that sees a slot, or null for one past the tower's 30. */
-export function cameraOf(slot: number): Camera | null {
-  if (slot >= 1 && slot <= 15) return 'upper'
-  if (slot >= 16 && slot <= 30) return 'lower'
-  return null
+/** A Home's, and every unit's until its model is picked: the upper camera sees slots 1–15, the lower 16–30. */
+export const HOME_VIEWS: PodViews = { columns: 3, pods: { upper: [1, 15], lower: [16, 30] } }
+
+/** The slots a camera sees. */
+export function cameraSlots(camera: Camera, views: PodViews = HOME_VIEWS): number[] {
+  const span = views.pods[camera]
+  return span ? Array.from({ length: Math.max(0, span[1] - span[0] + 1) }, (_, i) => span[0] + i) : []
+}
+
+/** The camera that sees a slot, or null for a slot none does. */
+export function cameraOf(slot: number, views: PodViews = HOME_VIEWS): Camera | null {
+  return CAMERAS.find((c) => {
+    const span = views.pods[c]
+    return span !== undefined && slot >= span[0] && slot <= span[1]
+  }) ?? null
 }
 
 /** Size of the reference stills the cups were measured on. */
@@ -80,7 +94,7 @@ export function clampRegion(r: Rect): Rect {
   return { x: round4(Math.min(1 - w, Math.max(0, r.x))), y: round4(Math.min(1 - h, Math.max(0, r.y))), w, h }
 }
 
-/** The measured boxes, per camera. */
+/** The boxes measured on a Home, per camera. */
 export const DEFAULT_REGIONS: Record<Camera, PodRegions> = {
   upper: fromCups('upper'),
   lower: fromCups('lower'),
@@ -96,13 +110,41 @@ function fromCups(camera: Camera): PodRegions {
   return out
 }
 
-/** One camera's boxes: the owner's where they moved one, none where they removed it, the defaults elsewhere. */
-export function podRegions(camera: Camera, calibration?: RegionCalibration | null): PodRegions {
-  const own = calibration?.[camera] ?? {}
+/** A grid box is this much of its cell across and down, leaving room between neighbours. */
+const GRID_FILL = { w: 0.5, h: 0.6 }
+
+/**
+ * A camera's boxes before the owner moves any. Where it sees what a Home's
+ * camera does, the measured ones. Anywhere else nothing has been measured, so
+ * the pods are laid out on an even grid of the tower's columns, in slot order,
+ * for the owner to move onto the cups.
+ */
+export function defaultRegions(camera: Camera, views: PodViews = HOME_VIEWS): PodRegions {
+  const span = views.pods[camera]
+  const home = HOME_VIEWS.pods[camera]
+  if (views.columns === HOME_VIEWS.columns && span && home && span[0] === home[0] && span[1] === home[1]) return DEFAULT_REGIONS[camera]
+  const slots = cameraSlots(camera, views)
+  const columns = Math.max(1, views.columns)
+  const rows = Math.max(1, Math.ceil(slots.length / columns))
+  const w = GRID_FILL.w / columns
+  const h = GRID_FILL.h / rows
   const out: PodRegions = {}
-  for (const slot of cameraSlots(camera)) {
+  slots.forEach((slot, i) => {
+    const column = i % columns
+    const row = Math.floor(i / columns)
+    out[slot] = clampRegion({ x: (column + 0.5) / columns - w / 2, y: (row + 0.5) / rows - h / 2, w, h })
+  })
+  return out
+}
+
+/** One camera's boxes: the owner's where they moved one, none where they removed it, the defaults elsewhere. */
+export function podRegions(camera: Camera, calibration?: RegionCalibration | null, views: PodViews = HOME_VIEWS): PodRegions {
+  const own = calibration?.[camera] ?? {}
+  const defaults = defaultRegions(camera, views)
+  const out: PodRegions = {}
+  for (const slot of cameraSlots(camera, views)) {
     const r = own[slot]
-    if (r !== null) out[slot] = r ?? (DEFAULT_REGIONS[camera][slot] as Rect)
+    if (r !== null) out[slot] = r ?? (defaults[slot] as Rect)
   }
   return out
 }

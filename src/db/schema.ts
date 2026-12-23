@@ -4,6 +4,7 @@
  * biometrics.db only if it grows.
  */
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { UnitLayoutSetting } from '../store/types'
 import type { RegionCalibration } from '../vision/regions'
 
 export const deviceSettings = sqliteTable('device_settings', {
@@ -56,6 +57,8 @@ export const deviceSettings = sqliteTable('device_settings', {
   mirrorSecretAccessKey: text(),
   /** Autopilot kill switch (ADR-0020): off stops every rule and drops their light leases. */
   autopilotEnabled: integer({ mode: 'boolean' }).notNull().default(true),
+  /** JSON: the tower's columns and the cameras its pods are shared between, set with the unit's model (ADR-0037); null = a Home's. */
+  unitLayout: text({ mode: 'json' }).$type<UnitLayoutSetting>(),
   /** HomeKit bridge (ADR 0023): off by default; set through homekit.setEnabled once the bridge started. */
   homekitEnabled: integer({ mode: 'boolean' }).notNull().default(false),
   /** Off on a new database so the first run opens on Welcome (ADR-0021); databases from before it migrate as set up. */

@@ -1,7 +1,7 @@
 import type { SensorId } from '../hardware/contract'
 import type { ActuatorEvent, AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, ExternalSource, FlashSample, GrowCycle, GrowProtocolState, GrowStage, NurseryPod, PlanRow, PlantProfile, Pod, PodBoxRead, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, RecordedActuator, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint } from './types'
 import type { AutomationRule } from '../autopilot/types'
-import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, profileKey } from './types'
+import { DEFAULT_SETTINGS, NURSERY_PODS, POD_LABELS, podHolds, podsAwaited, PodsInUse, profileKey } from './types'
 
 /** In-memory Store for tests and the browser demo. Same semantics as SqliteStore. */
 export class MemoryStore implements Store {
@@ -170,6 +170,16 @@ export class MemoryStore implements Store {
       const row = { ...prev, ...patch, updatedAt: ts, statusSince: moved ? ts : prev.statusSince }
       this.podRows.set(slot, row)
       return row
+    },
+    resize: (count: number, ts: string): Pod[] => {
+      const held = this.pods.list().filter(p => p.slot > count && podHolds(p)).map(p => p.slot)
+      const awaited = podsAwaited(this.nursery.list(), count)
+      if (held.length || awaited.length) throw new PodsInUse(held, awaited)
+      for (const slot of [...this.podRows.keys()]) if (slot > count) this.podRows.delete(slot)
+      for (let slot = 1; slot <= count; slot++) {
+        if (!this.podRows.has(slot)) this.podRows.set(slot, { slot, plant: null, plantedAt: null, status: 'empty', notes: '', updatedAt: ts, statusSince: ts, lastHarvestAt: null })
+      }
+      return this.pods.list()
     },
   }
 

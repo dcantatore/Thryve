@@ -9,7 +9,7 @@
 import { encode } from 'jpeg-js'
 import { POD_CODE, profileKey, type PodCodePair } from '../store/types'
 import { decodeJpeg } from './analyze'
-import { cameraOf, cropPixels, podRegions, type Camera, type RegionCalibration } from './regions'
+import { cameraOf, cropPixels, HOME_VIEWS, podRegions, type Camera, type PodViews, type RegionCalibration } from './regions'
 
 export const POD_CODES_REPO = 'seedypod/core'
 export const POD_CODES_TEMPLATE = 'pod-codes.yml'
@@ -105,9 +105,9 @@ export interface CropSource {
 }
 
 /** One pod's crop as a JPEG, to drag into the form; null without a readable still. */
-export async function podCrop(captures: CropSource, slot: number, calibration: RegionCalibration | null): Promise<Uint8Array | null> {
-  const camera = cameraOf(slot)
-  const box = camera ? podRegions(camera, calibration)[slot] : undefined
+export async function podCrop(captures: CropSource, slot: number, calibration: RegionCalibration | null, views: PodViews = HOME_VIEWS): Promise<Uint8Array | null> {
+  const camera = cameraOf(slot, views)
+  const box = camera ? podRegions(camera, calibration, views)[slot] : undefined
   if (!camera || !box) return null
   const got = (await captures.podId(camera)) ?? (await captures.latest(camera))
   const img = got ? decodeJpeg(got.bytes) : null

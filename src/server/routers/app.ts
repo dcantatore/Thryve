@@ -25,11 +25,13 @@ import { storageRouter } from './storage'
 import { systemRouter } from './system'
 import { tankRouter } from './tank'
 import { telemetryRouter } from './telemetry'
+import { unitRouter } from './unit'
 import { updateRouter } from './update'
 import { visionRouter } from './vision'
 
 export const appRouter = router({
   system: systemRouter,
+  unit: unitRouter,
   settings: settingsRouter,
   network: networkRouter,
   sensors: sensorsRouter,

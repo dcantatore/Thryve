@@ -18,6 +18,7 @@ import { eventsBetween, parseEventsQuery } from '../src/telemetry/events'
 import { IngestBatch, IngestRefused, ingestResults } from '../src/vision/ingest'
 import { MAX_MODEL_BYTES, ModelRefused } from '../src/vision/registry'
 import { podCrop } from '../src/vision/shareCodes'
+import { storeViews } from '../src/unit/layout'
 import { apiKeyGuard, timingSafeEqual } from './auth'
 
 export interface CreateAppOptions {
@@ -193,7 +194,7 @@ export function createApp({ ctx, staticRoot }: CreateAppOptions) {
   // A pod's crop for Share pod codes (#259): the owner drags it into the issue form; core uploads nothing.
   app.get('/api/vision/pod-codes/crops/:file', async (c) => {
     const slot = /^pod-(\d+)\.jpg$/.exec(c.req.param('file'))?.[1]
-    const crop = slot ? await podCrop({ podId: cam => ctx.captures.podId(cam), latest: cam => ctx.captures.latest(cam) }, Number(slot), ctx.store.settings.get().podRegions) : null
+    const crop = slot ? await podCrop({ podId: cam => ctx.captures.podId(cam), latest: cam => ctx.captures.latest(cam) }, Number(slot), ctx.store.settings.get().podRegions, storeViews(ctx.store)) : null
     if (!crop) return c.text('no still to crop', 404)
     return c.body(new Uint8Array(crop).buffer as ArrayBuffer, 200, { 'content-type': 'image/jpeg', 'cache-control': 'no-cache', 'content-disposition': `attachment; filename="pod-${slot}.jpg"` })
   })
