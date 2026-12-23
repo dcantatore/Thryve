@@ -154,33 +154,45 @@ pub fn parse_rules(text: &str) -> Vec<(String, String)> {
 ///
 /// The one pin that isn't kept is a pin for the Pi's own port once a camera is
 /// behind a hub ([`outgrown`]). The cameras there are then named as if it had
-/// never been made.
+/// never been made. It goes even when nothing takes its place: a lone camera
+/// behind the hub on a port that doesn't say which one it is stays unnamed,
+/// and the pins to write are then none at all.
 pub fn plan(existing: &[(String, String)], found: &[Detected]) -> Option<Vec<(String, String)>> {
     let kept: Vec<_> = existing
         .iter()
         .filter(|(_, port)| !outgrown(port, found))
         .cloned()
         .collect();
-    let existing = kept.as_slice();
-    if existing.is_empty() && found.len() < NAMES.len() {
-        let lone = found.first()?;
-        let (name, port) = STOCK_CAMERA_PORTS
-            .iter()
-            .chain(std::iter::once(&HUBLESS_CAMERA_PORT))
-            .find(|(_, port)| *port == lone.port)?;
-        return Some(vec![((*name).to_owned(), (*port).to_owned())]);
+    let pins = assign(&kept, found);
+    // Against the pins as they are, not the ones kept: a pin taken away is a
+    // change to write even when none is added.
+    (pins != existing).then_some(pins)
+}
+
+/// The pins there should be: the ones `kept`, and a name for each camera on
+/// the bus that can be given one.
+fn assign(kept: &[(String, String)], found: &[Detected]) -> Vec<(String, String)> {
+    if kept.is_empty() && found.len() < NAMES.len() {
+        // A lone camera is named by its port or not at all.
+        return found
+            .first()
+            .and_then(|lone| {
+                STOCK_CAMERA_PORTS
+                    .iter()
+                    .chain(std::iter::once(&HUBLESS_CAMERA_PORT))
+                    .find(|(_, port)| *port == lone.port)
+            })
+            .map(|(name, port)| vec![((*name).to_owned(), (*port).to_owned())])
+            .unwrap_or_default();
     }
-    let free_names = NAMES
-        .iter()
-        .filter(|n| !existing.iter().any(|(name, _)| name == *n));
+    let free_names = NAMES.iter().filter(|n| !kept.iter().any(|(name, _)| name == *n));
     let free_ports = found
         .iter()
-        .filter(|d| !existing.iter().any(|(_, port)| *port == d.port));
+        .filter(|d| !kept.iter().any(|(_, port)| *port == d.port));
     let added = free_names
         .zip(free_ports)
         .map(|(name, d)| ((*name).to_owned(), d.port.clone()));
-    let all: Vec<_> = existing.iter().cloned().chain(added).collect();
-    (all.len() > existing.len()).then_some(all)
+    kept.iter().cloned().chain(added).collect()
 }
 
 /// Whether `port` is the Pi's own port while a camera sits behind a hub on it.
@@ -209,13 +221,16 @@ pub fn sync(
     let existing = std::fs::read_to_string(rules_path)
         .map(|t| parse_rules(&t))
         .unwrap_or_default();
+    let unpinned = || {
+        format!(
+            "{} of {} cameras on the bus; names are pinned when both appear, or pin one by hand with --camera-rules NAME=PORT",
+            found.len(),
+            NAMES.len()
+        )
+    };
     let Some(assign) = plan(&existing, &found) else {
         return Ok(if existing.is_empty() {
-            format!(
-                "{} of {} cameras on the bus; names are pinned when both appear, or pin one by hand with --camera-rules NAME=PORT",
-                found.len(),
-                NAMES.len()
-            )
+            unpinned()
         } else {
             "camera names already pinned".to_owned()
         });
@@ -226,11 +241,18 @@ pub fn sync(
         .and_then(|()| std::fs::rename(&tmp, rules_path))
         .map_err(|e| format!("{}: {e}", rules_path.display()))?;
     reload()?;
-    let pins = assign
-        .iter()
-        .map(|(name, port)| format!("{name} = port {port}"))
-        .collect::<Vec<_>>();
-    Ok(format!("camera names pinned: {}", pins.join(", ")))
+    let said = |pins: &[(String, String)]| {
+        pins.iter()
+            .map(|(name, port)| format!("{name} = port {port}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    // Every pin was for a port that no longer holds a camera, and the camera
+    // there is can't be named.
+    if assign.is_empty() {
+        return Ok(format!("camera pin removed: {}; {}", said(&existing), unpinned()));
+    }
+    Ok(format!("camera names pinned: {}", said(&assign)))
 }
 
 /// Whether `node` is the camera called `name`, going by its port: the pinned one,
@@ -274,8 +296,10 @@ fn check_fallback_at(
     if fallback_is(name, node, &found, &pins) {
         return Ok(());
     }
-    // A working camera nothing can name. The wording stays fixed: it becomes the alert.
-    if pins.is_empty() && found.len() == 1 && plan(&pins, &found).is_none() {
+    // A working camera nothing can name: there are no pins, or only one that
+    // the next sync takes away. The wording stays fixed: it becomes the alert.
+    let pinned = plan(&pins, &found).unwrap_or(pins);
+    if pinned.is_empty() && found.len() == 1 {
         return Err(DeviceError::Other(
             "one camera on the bus and no pins: pin it with --camera-rules".into(),
         ));
@@ -455,12 +479,17 @@ mod tests {
     /// A Studio: one camera straight on the Pi's own port (`1-1`), with its
     /// metadata node and the on-chip nodes every Pi has, and no hub.
     fn studio_sysfs(tag: &str) -> PathBuf {
+        lone_sysfs(tag, HUBLESS_CAMERA_PORT.1)
+    }
+
+    /// One camera on `port`, with its metadata node and the on-chip nodes every Pi has.
+    fn lone_sysfs(tag: &str, port: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("hald-cameras-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let class = root.join("class/video4linux");
         for (node, index, port, name) in [
-            ("video0", "0", "1-1:1.0", "USB 2.0 Camera"),
-            ("video1", "1", "1-1:1.0", "USB 2.0 Camera"),
+            ("video0", "0", port, "USB 2.0 Camera"),
+            ("video1", "1", port, "USB 2.0 Camera"),
             ("video20", "0", "bcm2835-isp", "bcm2835-isp-output0"),
         ] {
             let iface = root.join("devices/platform/usb1/1-1").join(port);
@@ -579,6 +608,83 @@ mod tests {
 
         let said = sync(&root, Path::new("/dev"), &path, || panic!("no reload")).unwrap();
         assert_eq!(said, "camera names already pinned");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_stale_pin_for_the_pis_own_port_goes_even_when_nothing_takes_its_place() {
+        let (_, own) = HUBLESS_CAMERA_PORT;
+        let stale = pins(&[("upper", own)]);
+        // One camera behind the hub, on a port that doesn't say which one it is.
+        let lone = detected(&["1-1.2:1.0"]);
+        // The pin goes, and the camera isn't given its name or any other.
+        assert_eq!(plan(&stale, &lone), Some(vec![]));
+        // With the pin gone there is nothing more to do, so the udev trigger can't loop.
+        assert_eq!(plan(&[], &lone), None);
+        // Taking a pin away is a change to write even when none is added: the
+        // pin beside it already names the one camera on the bus.
+        assert_eq!(
+            plan(
+                &pins(&[("upper", own), ("lower", "1-1.3:1.0")]),
+                &detected(&["1-1.3:1.0"])
+            ),
+            Some(pins(&[("lower", "1-1.3:1.0")]))
+        );
+        // The fallback number is nobody's, before the rules are rewritten and after.
+        let node = nodes(&[(VIDEO0, "1-1.2:1.0")]);
+        for name in NAMES {
+            assert!(!fallback_is(name, Path::new(VIDEO0), &node, &stale));
+            assert!(!fallback_is(name, Path::new(VIDEO0), &node, &[]));
+        }
+    }
+
+    #[test]
+    fn sync_removes_a_stale_pin_and_leaves_the_lone_camera_to_be_pinned_by_hand() {
+        let root = lone_sysfs("sync-stale", "1-1.2:1.0");
+        let path = root.join("70-seedypod-cameras.rules");
+        std::fs::write(&path, rules(&pins(&[("upper", HUBLESS_CAMERA_PORT.1)]))).unwrap();
+        let unnamed = |name: &str| {
+            let checked = check_fallback_at(&root, Path::new("/dev"), &path, name, Path::new(VIDEO0));
+            matches!(
+                checked,
+                Err(DeviceError::Other(why))
+                    if why == "one camera on the bus and no pins: pin it with --camera-rules"
+            )
+        };
+        // The stale pin doesn't hide what is wrong, even before it is taken away.
+        assert!(unnamed("upper"));
+        assert!(unnamed("lower"));
+
+        let mut reloads = 0;
+        let said = sync(&root, Path::new("/dev"), &path, || {
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            said,
+            "camera pin removed: upper = port 1-1:1.0; 1 of 2 cameras on the bus; names are pinned when both appear, or pin one by hand with --camera-rules NAME=PORT"
+        );
+        assert_eq!(reloads, 1);
+        // The file is left with no pin in it, and no name guessed for the camera.
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.is_empty());
+        assert!(written.lines().all(|l| l.starts_with('#')));
+        assert_eq!(parse_rules(&written), vec![]);
+
+        let said = sync(&root, Path::new("/dev"), &path, || panic!("no reload")).unwrap();
+        assert_eq!(
+            said,
+            "1 of 2 cameras on the bus; names are pinned when both appear, or pin one by hand with --camera-rules NAME=PORT"
+        );
+        assert!(unnamed("upper"));
+        assert!(unnamed("lower"));
+
+        // Pinned by hand, as the alert says, it works under the name it was given.
+        std::fs::write(&path, rules(&pins(&[("lower", "1-1.2:1.0")]))).unwrap();
+        let check = |name: &str| check_fallback_at(&root, Path::new("/dev"), &path, name, Path::new(VIDEO0));
+        assert!(check("lower").is_ok());
+        assert!(matches!(check("upper"), Err(DeviceError::NotPresent)));
         let _ = std::fs::remove_dir_all(root);
     }
 
