@@ -379,6 +379,29 @@ On any other port it could be either one, so it stays unnamed and the alert says
 `one camera on the bus and no pins: pin it with --camera-rules`. If your unit is
 wired differently, a lone camera can take the wrong name, so run the marker check.
 
+The Pi's own port counts as a stock port too. A Studio has one camera and no hub:
+the camera sits straight on `1-1` (seen on a Studio 2.0, stock profile `hw_gm20`,
+camera `0c45:6366`), and it is pinned as `upper`. A Home's cameras are both behind
+the hub, so a camera on `1-1` is never the survivor of a pair.
+
+Without a `[[camera]]` in `hal.toml`, hald still lists both cameras, and core keeps
+a `camera_missing` alert up for a `lower` that isn't there. On a one-camera unit,
+list the one camera. hald then reports only that camera (`caps.cameras`), and the
+capture loop, the Cameras page, HomeKit and Home Assistant all follow it:
+
+```toml
+[[camera]]
+name = "upper"
+device = "/dev/seedypod/camera-upper"
+fallback = "/dev/video0"
+rotate = 90        # 0, 90, 180 or 270, clockwise (fswebcam --rotate)
+```
+
+`rotate` is there because a Studio's camera is mounted on its side, and the stock
+firmware turns its photos by 90°. Only the saved still is turned. The raw frame
+that hald inspects is not. Restart `hald` and core after changing the list: HomeKit
+builds its accessories once, when core starts.
+
 ## State file
 
 `<state_dir>/sensors.json` holds the sensors added from the app (above).

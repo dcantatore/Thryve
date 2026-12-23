@@ -307,6 +307,7 @@ pub fn build_hardware(cfg: &Config) -> anyhow::Result<Built> {
             ucfg.inspect_frames = c.inspect_frames;
             ucfg.full_resolution = c.full_resolution.clone();
             ucfg.full_attempt_timeout = std::time::Duration::from_secs(c.full_capture_timeout_s);
+            ucfg.rotate = c.rotate;
             let name = c.name.clone();
             let camera = hal_drivers::uvc::UvcCamera::new(
                 &c.name,

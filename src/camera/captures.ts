@@ -61,6 +61,9 @@ type Cam = 'upper' | 'lower'
  */
 const RETRY_DELAYS_MIN = [2, 5, 15]
 
+/** What a unit has until hald says otherwise, as HomeKit and Home Assistant also assume. */
+const BOTH: readonly Cam[] = ['upper', 'lower']
+
 /** The latest full-size pod-ID still of a camera (#224). Kept apart from the captures. */
 export interface PodIdStill {
   camera: Cam
@@ -100,6 +103,15 @@ export class CaptureService {
     this.link = new LinkWatch(o.store.alerts)
   }
 
+  /**
+   * The cameras hald reports for this unit (`caps.cameras`): both on a Home,
+   * one on a unit configured with one, such as a Studio. Both until hald has
+   * reported, so a two-camera unit never sees a difference.
+   */
+  private cameras(): readonly Cam[] {
+    return this.o.hal.snapshot().system?.caps.cameras ?? BOTH
+  }
+
   /** What this capture says about the link. `good` is a frame hald was happy with. */
   private noteLink(camera: Cam, good: boolean, ts: string): void {
     this.link.record(camera, this.o.hal.damagedFrames?.(camera) ?? 0, good, ts)
@@ -128,6 +140,8 @@ export class CaptureService {
   }
 
   async capture(camera: Cam): Promise<Capture> {
+    // Not a failure of the camera: there is none, so there is nothing to alert on.
+    if (!this.cameras().includes(camera)) throw new Error(`this unit has no ${camera} camera`)
     let bytes: Uint8Array
     try {
       bytes = await this.o.hal.captureStill(camera)
@@ -201,10 +215,10 @@ export class CaptureService {
   }
 
   /**
-   * Periodic captures of both cameras. Already running at `intervalMin`, this
-   * leaves the cadence alone, so saving other settings doesn't push the next
-   * still back. Starting takes one right away when a camera's newest still is
-   * already due, so a restart doesn't cost one.
+   * Periodic captures of every camera the unit has. Already running at
+   * `intervalMin`, this leaves the cadence alone, so saving other settings
+   * doesn't push the next still back. Starting takes one right away when a
+   * camera's newest still is already due, so a restart doesn't cost one.
    */
   start(intervalMin: number): void {
     if (this.timer && intervalMin === this.intervalMin) return
@@ -213,7 +227,8 @@ export class CaptureService {
     this.intervalMin = intervalMin
     this.timer = setInterval(() => void this.captureAll(), intervalMin * 60_000)
     const due = this.now().getTime() - intervalMin * 60_000
-    const stale = (['upper', 'lower'] as const).some((cam) => {
+    // A camera the unit lacks has no still to go by, and would look due for good.
+    const stale = this.cameras().some((cam) => {
       const [last] = this.o.store.captures.list(cam, 1)
       return !last || Date.parse(last.ts) <= due
     })
@@ -226,22 +241,33 @@ export class CaptureService {
     for (const cam of [...this.retries.keys()]) this.cancelRetry(cam)
   }
 
-  /** Both cameras now. While running, a camera that fails is retried on its own. */
+  /** Every camera the unit has, now. While running, a camera that fails is retried on its own. */
   async captureAll(): Promise<void> {
-    for (const cam of ['upper', 'lower'] as const) {
-      await this.capture(cam).catch(() => this.retry(cam, 0, 0))
+    const cameras = this.cameras()
+    // A camera the unit no longer reports can't recover, so its old failure
+    // would hold `camera_missing` up for good. Never true on a two-camera unit.
+    const gone = [...this.failing.keys()].filter(cam => !cameras.includes(cam))
+    if (gone.length) {
+      for (const cam of gone) this.failing.delete(cam)
+      this.report(this.now().toISOString())
+    }
+    // Upper first, as always, whatever order hald lists them in.
+    for (const cam of BOTH) {
+      if (cameras.includes(cam)) await this.capture(cam).catch(() => this.retry(cam, 0, 0))
     }
   }
 
   /**
    * Tries `camera` again after the `attempt`th delay. Gives up once the delays
    * would reach the next scheduled still, which tries again anyway. Counted
-   * in timer time rather than by the clock, which can jump at boot.
+   * in timer time rather than by the clock, which can jump at boot. A camera
+   * the unit doesn't have was refused, not failed, so it isn't tried again.
    */
   private retry(camera: Cam, attempt: number, waitedMin: number): void {
     this.cancelRetry(camera)
     const delay = RETRY_DELAYS_MIN[attempt]
     if (!this.timer || delay === undefined || waitedMin + delay >= this.intervalMin) return
+    if (!this.cameras().includes(camera)) return
     this.retries.set(camera, setTimeout(() => {
       this.retries.delete(camera)
       void this.capture(camera).catch(() => this.retry(camera, attempt + 1, waitedMin + delay))

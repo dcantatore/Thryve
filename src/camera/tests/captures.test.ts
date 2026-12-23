@@ -27,6 +27,28 @@ function rig(still: (camera: 'upper' | 'lower') => Uint8Array | Error) {
   return { store, svc, enqueued, detail }
 }
 
+/** A rig whose hald reports `has()` as its cameras (`null`: it hasn't reported yet), and which notes every still it is asked for. */
+function unit(has: () => Array<'upper' | 'lower'> | null, still: (camera: 'upper' | 'lower') => Uint8Array | Error = () => frame()) {
+  const store = new MemoryStore()
+  const hal = new SimHal({ tickMs: 0 })
+  const asked: string[] = []
+  const snapshot = hal.snapshot.bind(hal)
+  hal.snapshot = () => {
+    const snap = snapshot()
+    const cameras = has()
+    return { ...snap, system: cameras && snap.system ? { ...snap.system, caps: { ...snap.system.caps, cameras } } : null }
+  }
+  hal.captureStill = async (camera) => {
+    asked.push(camera)
+    const got = still(camera)
+    if (got instanceof Error) throw got
+    return got
+  }
+  const svc = new CaptureService({ hal, store, sink: new MemorySink(), minBytes: 1024 })
+  const detail = () => store.alerts.list({ activeOnly: true }).find(a => a.kind === 'camera_missing')?.detail
+  return { store, svc, asked, detail }
+}
+
 describe('isWholeJpeg', () => {
   it('wants both markers', () => {
     expect(isWholeJpeg(frame())).toBe(true)
@@ -170,6 +192,50 @@ describe('CaptureService', () => {
     expect(detail()).toBe('lower camera failed: torn')
     bad = []
     await svc.capture('lower')
+    expect(detail()).toBeUndefined()
+  })
+
+  it('takes both cameras, upper first, on a two-camera unit and before hald has reported', async () => {
+    for (const has of [['upper', 'lower'], ['lower', 'upper'], null] as const) {
+      const { store, svc, asked, detail } = unit(() => (has ? [...has] : null))
+      await svc.captureAll()
+      expect(asked).toEqual(['upper', 'lower'])
+      expect(store.captures.list('upper')).toHaveLength(1)
+      expect(store.captures.list('lower')).toHaveLength(1)
+      expect(detail()).toBeUndefined()
+    }
+  })
+
+  it('takes only the camera a one-camera unit has, and raises nothing for the one it lacks', async () => {
+    const { store, svc, asked, detail } = unit(() => ['upper'])
+    const raise = vi.spyOn(store.alerts, 'raise')
+    for (let i = 0; i < 3; i++) await svc.captureAll()
+    expect(asked).toEqual(['upper', 'upper', 'upper'])
+    expect(store.captures.list('upper')).toHaveLength(3)
+    expect(store.captures.list('lower')).toHaveLength(0)
+    // Asking for the missing one by name is refused before hald is troubled, and is no alert.
+    await expect(svc.capture('lower')).rejects.toThrow('this unit has no lower camera')
+    expect(asked).toHaveLength(3)
+    expect(raise).not.toHaveBeenCalled()
+    expect(detail()).toBeUndefined()
+  })
+
+  it('still alerts when a one-camera unit\'s own camera fails', async () => {
+    const { svc, asked, detail } = unit(() => ['upper'], () => new Error('torn'))
+    await svc.captureAll()
+    expect(asked).toEqual(['upper'])
+    expect(detail()).toBe('upper camera failed: torn')
+  })
+
+  it('lets go of a failure once hald stops reporting that camera, so the alert can clear', async () => {
+    let has: Array<'upper' | 'lower'> = ['upper', 'lower']
+    const { svc, asked, detail } = unit(() => has, c => (c === 'lower' ? new Error('not present') : frame()))
+    await svc.captureAll()
+    expect(detail()).toBe('lower camera failed: not present')
+    // The unit is set up as a one-camera unit: nothing will ever recover `lower`.
+    has = ['upper']
+    await svc.captureAll()
+    expect(asked).toEqual(['upper', 'lower', 'upper'])
     expect(detail()).toBeUndefined()
   })
 
@@ -365,6 +431,52 @@ describe('CaptureService schedule', () => {
     await vi.advanceTimersByTimeAsync(120 * MIN)
     expect(taken).toEqual({ upper: 2, lower: 2 })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('goes by the cameras the unit has when deciding whether a still is due on start', async () => {
+    const seeded = (agoMin: number) => {
+      vi.useFakeTimers({ now: T0 })
+      const u = unit(() => ['upper'])
+      // There is no still for `lower`, and there never will be.
+      u.store.captures.add({ id: 'upper-old', camera: 'upper', ts: new Date(T0.getTime() - agoMin * MIN).toISOString(), path: 'upper-old.jpg', bytes: 2048 })
+      return u
+    }
+    const fresh = seeded(30)
+    fresh.svc.start(60)
+    await vi.advanceTimersByTimeAsync(60 * MIN - 1)
+    expect(fresh.asked).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fresh.asked).toEqual(['upper'])
+    fresh.svc.stop()
+    vi.useRealTimers()
+    const due = seeded(90)
+    due.svc.start(60)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(due.asked).toEqual(['upper'])
+    due.svc.stop()
+  })
+
+  it('stops retrying a camera once hald no longer reports it', async () => {
+    vi.useFakeTimers({ now: T0 })
+    let has: Array<'upper' | 'lower'> = ['upper', 'lower']
+    const { svc, store, asked, detail } = unit(() => has, c => (c === 'lower' ? new Error('No such device') : frame()))
+    for (const camera of ['upper', 'lower'] as const) store.captures.add({ id: `${camera}-old`, camera, ts: T0.toISOString(), path: `${camera}-old.jpg`, bytes: 2048 })
+    svc.start(60)
+    await vi.advanceTimersByTimeAsync(60 * MIN)
+    expect(asked).toEqual(['upper', 'lower'])
+    expect(vi.getTimerCount()).toBe(2)
+    // The unit is set up as a one-camera unit before the retry comes round.
+    has = ['upper']
+    await vi.advanceTimersByTimeAsync(2 * MIN)
+    // Refused without asking hald, and not queued again.
+    expect(asked).toEqual(['upper', 'lower'])
+    expect(vi.getTimerCount()).toBe(1)
+    // The next scheduled run lets go of the old failure.
+    await vi.advanceTimersByTimeAsync(58 * MIN)
+    expect(asked).toEqual(['upper', 'lower', 'upper'])
+    expect(detail()).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(1)
+    svc.stop()
   })
 
   it('stops retrying once stopped', async () => {
