@@ -27,6 +27,7 @@ mod pump_pin;
 mod pump_trace;
 mod recording;
 mod state;
+mod unit;
 mod usb;
 
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use engine::{Engine, EngineConfig, Inbound, Now, Outbound, SharedSnapshot};
-use hal_core::{Caps, Limits, SystemInfo, CONTRACT_VERSION};
+use hal_core::{Caps, Limits, SystemInfo, UnitModelInfo, CONTRACT_VERSION};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tracing::{info, warn};
 use tracing_subscriber::layer::{Layer, SubscriberExt};
@@ -152,6 +153,19 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut cfg = config::Config::load(cli.config.as_deref())?;
+    let state_dir = if cli.sim && cfg.state_dir == config::Config::default().state_dir {
+        std::env::temp_dir().join("thryve-sim")
+    } else {
+        cfg.state_dir.clone()
+    };
+    // The model picked in the app decides which cameras there are and how each
+    // is turned; with none picked they are hal.toml's.
+    let hal_toml_cameras = cfg.camera.clone();
+    let unit_file = unit::ChoiceFile::new(&state_dir);
+    let unit_choice = unit_file.load();
+    if let Some(Ok(setup)) = unit_choice.as_ref().map(unit::Choice::cameras) {
+        cfg.camera = unit::apply(&hal_toml_cameras, &setup);
+    }
     if cli.pump_pin {
         if let Some(pin) = pump_pin::pump_off_pin(&cfg) {
             println!("{pin}");
@@ -205,11 +219,6 @@ async fn main() -> anyhow::Result<()> {
     if let Some(u) = &cli.mqtt_url {
         cfg.mqtt_url = Some(u.clone());
     }
-    let state_dir = if cli.sim && cfg.state_dir == config::Config::default().state_dir {
-        std::env::temp_dir().join("thryve-sim")
-    } else {
-        cfg.state_dir.clone()
-    };
     // Sensors added from the app. A bad overlay must never keep hald from starting.
     let overlay = overlay::Overlay::new(&state_dir);
     cfg.extra_sensors = overlay.load();
@@ -258,6 +267,7 @@ async fn main() -> anyhow::Result<()> {
                 "sensors": sensors,
                 "actuators": actuators,
                 "cameras": cfg.camera.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+                "unit_model": unit_choice.as_ref().map(|c| c.model),
                 "limits": { "pump_max_run_s": cfg.limits.pump_max_run_s, "pump_max_duty": cfg.limits.pump_max_duty, "pump_default_duty": cfg.limits.pump_default_duty, "pump_soft_start_ms": cfg.limits.pump_soft_start_ms,
                             "water_low_cm": cfg.limits.water_low_cm, "over_temp_c": cfg.limits.over_temp_c,
                             "pump_dry_current_a": cfg.limits.pump_dry_current_a, "pump_dry_after_ms": cfg.limits.dry_after_ms(),
@@ -304,6 +314,15 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .or_else(|| built.detected_model.clone())
         .unwrap_or_else(|| "gardyn".into());
+    // The simulator has no bus to look at: it is a Home 3.0, as its model string says.
+    let suggestion = if cli.sim {
+        Some((hal_core::UnitModel::Home3, "the simulator"))
+    } else {
+        unit::suggest(
+            built.air,
+            &cameras::discover(Path::new("/sys"), Path::new("/dev")),
+        )
+    };
     let system = SystemInfo {
         contract: CONTRACT_VERSION,
         unit_id: unit_id.clone(),
@@ -315,6 +334,12 @@ async fn main() -> anyhow::Result<()> {
             actuators: built.registry.actuator_ids(),
             cameras: built.cameras.keys().cloned().collect(),
         },
+        unit_model: Some(UnitModelInfo {
+            selected: unit_choice.as_ref().map(|c| c.model),
+            suggested: suggestion.map(|(model, _)| model),
+            suggested_why: suggestion.map(|(_, why)| why.to_owned()).unwrap_or_default(),
+            cameras: unit::setup_of(&cfg.camera),
+        }),
         limits: Limits {
             pump_max_run_s: cfg.limits.pump_max_run_s,
             pump_max_duty: cfg.limits.pump_max_duty,
@@ -323,10 +348,12 @@ async fn main() -> anyhow::Result<()> {
             ..Limits::default()
         },
     };
-    info!(unit = %unit_id, model = %system.model, sensors = ?system.caps.sensors, actuators = ?system.caps.actuators, "hald starting");
+    info!(unit = %unit_id, model = %system.model, unit_model = ?system.unit_model.as_ref().and_then(|u| u.selected), cameras = ?system.caps.cameras, sensors = ?system.caps.sensors, actuators = ?system.caps.actuators, "hald starting");
 
     let snapshot: SharedSnapshot = Arc::default();
     let camera_activity = camera_activity::CameraActivity::default();
+    let live_cameras: http::SharedCameras = Arc::new(std::sync::RwLock::new(built.cameras));
+    let camera_health = http::CameraHealth::default();
     let engine = Engine::new(
         system.clone(),
         EngineConfig {
@@ -352,6 +379,14 @@ async fn main() -> anyhow::Result<()> {
         user: cfg.extra_sensors.clone(),
         factory: Some(built.factory),
         overlay: Some(overlay),
+    })
+    .with_unit(engine::UnitSetup {
+        base: hal_toml_cameras,
+        entries: cfg.camera.clone(),
+        file: Some(unit_file),
+        cameras: live_cameras.clone(),
+        factory: Some(built.camera_factory),
+        health: camera_health.clone(),
     });
 
     let (inbound_tx, inbound_rx) = std::sync::mpsc::channel::<Inbound>();
@@ -394,8 +429,8 @@ async fn main() -> anyhow::Result<()> {
     let http_state = http::AppState {
         system: system.clone(),
         snapshot,
-        cameras: Arc::new(built.cameras),
-        camera_health: http::CameraHealth::default(),
+        cameras: live_cameras.clone(),
+        camera_health,
         camera_activity,
         state_dir: state_dir.clone(),
         started: Instant::now(),
@@ -436,16 +471,24 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // An empty USB bus → camera_missing, once recovery has had its chance.
-    if !cli.sim && cfg.usb_recovery.enabled && !cfg.camera.is_empty() {
+    // A unit with no cameras has nothing to miss; the app can change which it has.
+    if !cli.sim && cfg.usb_recovery.enabled {
         let tx = inbound_tx.clone();
         let mut watch = usb::Watch::new(&cfg.usb_recovery, state_dir.clone());
         let reboots_dir = state_dir.clone();
+        let cameras = live_cameras.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                let uptime = usb::uptime().unwrap_or_default();
-                let reboots = usb::reboots_so_far(&reboots_dir).unwrap_or(0);
-                if let Some(alert) = watch.tick(&usb::bus_state(Path::new("/sys")), uptime, reboots) {
+                let none = cameras.read().unwrap_or_else(|e| e.into_inner()).is_empty();
+                let said = if none {
+                    watch.stand_down()
+                } else {
+                    let uptime = usb::uptime().unwrap_or_default();
+                    let reboots = usb::reboots_so_far(&reboots_dir).unwrap_or(0);
+                    watch.tick(&usb::bus_state(Path::new("/sys")), uptime, reboots)
+                };
+                if let Some(alert) = said {
                     let _ = tx.send(alert);
                 }
             }
@@ -653,6 +696,7 @@ mod tests {
                 actuators: vec![],
                 cameras: vec![],
             },
+            unit_model: None,
             limits: Limits {
                 pump_max_run_s: 900,
                 pump_max_duty: 100.0,

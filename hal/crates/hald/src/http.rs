@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use axum::extract::{Path, State};
@@ -27,6 +27,10 @@ use crate::engine::{Inbound, SharedSnapshot};
 
 pub type SharedCamera = Arc<Mutex<Box<dyn Camera>>>;
 
+/// The cameras the unit has, by name. The engine changes the set when the app
+/// sets the unit up as another model.
+pub type SharedCameras = Arc<RwLock<BTreeMap<String, SharedCamera>>>;
+
 /// Why each failing camera's last capture failed.
 #[derive(Clone, Default)]
 pub struct CameraHealth(Arc<Mutex<BTreeMap<String, String>>>);
@@ -35,13 +39,23 @@ impl CameraHealth {
     /// Record one capture and tell the engine what it should now show. The send
     /// stays under the lock so the engine sees results in the order they were
     /// recorded: a stale success must not land after a newer failure.
-    fn report(&self, name: &str, failure: Option<String>, engine: &Sender<Inbound>) {
+    pub(crate) fn report(&self, name: &str, failure: Option<String>, engine: &Sender<Inbound>) {
         let mut failing = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match failure {
             Some(detail) => failing.insert(name.to_owned(), detail),
             None => failing.remove(name),
         };
         let _ = engine.send(summary(&failing, name));
+    }
+
+    /// Let go of cameras the unit no longer has. When one of them was failing,
+    /// this is what the engine should now show: the failures left, or none.
+    pub fn forget(&self, gone: &[String]) -> Option<Inbound> {
+        let mut failing = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let before = failing.len();
+        failing.retain(|name, _| !gone.contains(name));
+        let first = gone.first()?;
+        (failing.len() != before).then(|| summary(&failing, first))
     }
 }
 
@@ -69,7 +83,7 @@ fn summary(failing: &BTreeMap<String, String>, name: &str) -> Inbound {
 pub struct AppState {
     pub system: SystemInfo,
     pub snapshot: SharedSnapshot,
-    pub cameras: Arc<BTreeMap<String, SharedCamera>>,
+    pub cameras: SharedCameras,
     pub camera_health: CameraHealth,
     pub(crate) camera_activity: crate::camera_activity::CameraActivity,
     /// Where `usb::record_boot` keeps its record.
@@ -160,6 +174,14 @@ pub fn camera_name(file: &str) -> Option<&str> {
     })
 }
 
+fn camera_named(cameras: &SharedCameras, name: &str) -> Option<SharedCamera> {
+    cameras
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(name)
+        .cloned()
+}
+
 /// What core tracks a link's health from, on every still, good or not: frames this
 /// capture refused as damaged, and `missing/total` boots the USB hub didn't come up.
 fn link_headers(damaged: u32, boots: Option<(usize, usize)>) -> HeaderMap {
@@ -180,12 +202,12 @@ async fn camera(State(s): State<AppState>, Path(file): Path<String>) -> Response
     let Some(name) = camera_name(&file) else {
         return (StatusCode::NOT_FOUND, "expected /camera/<name>.jpg").into_response();
     };
-    let Some(cam) = s.cameras.get(name).cloned() else {
+    let Some(cam) = camera_named(&s.cameras, name) else {
         return (StatusCode::NOT_FOUND, format!("no camera {name:?}")).into_response();
     };
     let name = name.to_owned();
     let (health, engine) = (s.camera_health.clone(), s.inbound.clone());
-    let activity = s.camera_activity.clone();
+    let (activity, cameras) = (s.camera_activity.clone(), s.cameras.clone());
     let captured = tokio::task::spawn_blocking(move || {
         let mut c = cam.lock().unwrap_or_else(|e| e.into_inner());
         let result = {
@@ -193,7 +215,13 @@ async fn camera(State(s): State<AppState>, Path(file): Path<String>) -> Response
             c.capture()
         };
         // Here, not after the await: a client that hangs up drops the handler, not this task.
-        health.report(&name, result.as_ref().err().map(ToString::to_string), &engine);
+        // Under the read lock, so a camera the unit gave up while this still was being
+        // taken can't raise `camera_missing` after the engine let go of it.
+        let known = cameras.read().unwrap_or_else(|e| e.into_inner());
+        if known.contains_key(&name) {
+            health.report(&name, result.as_ref().err().map(ToString::to_string), &engine);
+        }
+        drop(known);
         (result, c.damaged_frames())
     })
     .await;
@@ -226,7 +254,7 @@ async fn camera_full(State(s): State<AppState>, Path(file): Path<String>) -> Res
     let Some(name) = camera_name(&file) else {
         return (StatusCode::NOT_FOUND, "expected /camera/full/<name>.jpg").into_response();
     };
-    let Some(cam) = s.cameras.get(name).cloned() else {
+    let Some(cam) = camera_named(&s.cameras, name) else {
         return (StatusCode::NOT_FOUND, format!("no camera {name:?}")).into_response();
     };
     let activity = s.camera_activity.clone();
@@ -288,7 +316,7 @@ mod tests {
         cameras.insert(name.into(), Arc::new(Mutex::new(camera)));
         (
             AppState {
-                cameras: Arc::new(cameras),
+                cameras: Arc::new(RwLock::new(cameras)),
                 ..state
             },
             rx,
@@ -324,6 +352,7 @@ mod tests {
                     actuators: vec![ActuatorId::Light],
                     cameras: vec!["upper".into(), "lower".into()],
                 },
+                unit_model: None,
                 limits: Limits {
                     pump_max_run_s: 900,
                     pump_max_duty: 30.0,
@@ -332,7 +361,7 @@ mod tests {
                 },
             },
             snapshot,
-            cameras: Arc::new(cameras),
+            cameras: Arc::new(RwLock::new(cameras)),
             camera_health: CameraHealth::default(),
             camera_activity: Default::default(),
             state_dir: std::env::temp_dir().join("hald-http-no-such-state"),
@@ -489,6 +518,43 @@ mod tests {
             reported,
             Ok(Inbound::CameraResult { ok: false, name, .. }) if name == "slow camera"
         ));
+    }
+
+    #[tokio::test]
+    async fn a_camera_given_up_mid_capture_raises_nothing() {
+        let (state, rx, _) = app_state();
+        let cameras = state.cameras.clone();
+        let app = router(state);
+        let request = tokio::spawn(async move { get_path(&app, "/camera/slow.jpg").await });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        // The unit is set up without this camera while its still is being taken.
+        cameras.write().unwrap().remove("slow");
+        let (status, _, _) = request.await.unwrap();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(rx.try_recv().is_err(), "a camera the unit doesn't have reported");
+    }
+
+    #[test]
+    fn a_camera_the_unit_gave_up_takes_its_failure_with_it() {
+        let health = CameraHealth::default();
+        report(&health, "upper", Some("torn"));
+        report(&health, "lower", Some("gone"));
+        let gone = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
+
+        // A camera that wasn't failing changes nothing the engine shows.
+        assert_eq!(health.forget(&gone(&["side"])), None);
+        assert_eq!(health.forget(&[]), None);
+
+        // The lower camera goes: the upper one's failure is what's left.
+        let (name, detail) = expect_failure(health.forget(&gone(&["lower"])).unwrap());
+        assert_eq!((name.as_str(), detail.as_str()), ("upper camera", "torn"));
+
+        // The last failing camera goes: nothing is missing any more.
+        assert!(matches!(
+            health.forget(&gone(&["upper"])),
+            Some(Inbound::CameraResult { ok: true, .. })
+        ));
+        assert_eq!(health.forget(&gone(&["upper"])), None);
     }
 
     /// What the engine is told after one report.

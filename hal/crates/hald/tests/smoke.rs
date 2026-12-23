@@ -62,6 +62,71 @@ fn sim_run_publishes_the_contract_and_goes_offline() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The `system` a simulated boot publishes, and what `--check` says of the same config.
+fn boot_and_check(cfg: &std::path::Path) -> (serde_json::Value, serde_json::Value) {
+    let out = hald()
+        .args(["--sim", "--stdout", "--ticks", "1", "--config"])
+        .arg(cfg)
+        .output()
+        .expect("hald runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let first = String::from_utf8(out.stdout).unwrap();
+    let system: serde_json::Value = serde_json::from_str(first.lines().next().unwrap()).unwrap();
+    assert_eq!(system["topic"], "thryve/smoke/system");
+    let out = hald().args(["--check", "--config"]).arg(cfg).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    (
+        system["payload"].clone(),
+        serde_json::from_slice(&out.stdout).unwrap(),
+    )
+}
+
+#[test]
+fn a_model_picked_in_the_app_is_what_the_next_boot_starts_with() {
+    let dir = tmp("unit");
+    let cfg = dir.join("hal.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "unit_id = \"smoke\"\nhttp_bind = \"127.0.0.1:0\"\nmdns = false\ntelemetry_interval_s = 1\nstate_dir = {:?}\n",
+            dir.join("state")
+        ),
+    )
+    .unwrap();
+
+    // Nothing picked: hal.toml's two cameras, and only a suggestion.
+    let (system, check) = boot_and_check(&cfg);
+    assert_eq!(system["caps"]["cameras"], serde_json::json!(["lower", "upper"]));
+    assert_eq!(system["unitModel"]["selected"], serde_json::Value::Null);
+    assert_eq!(system["unitModel"]["suggested"], "home_3");
+    assert_eq!(
+        system["unitModel"]["cameras"],
+        serde_json::json!([{ "name": "upper", "rotate": 0 }, { "name": "lower", "rotate": 0 }])
+    );
+    assert_eq!(check["cameras"], serde_json::json!(["upper", "lower"]));
+    assert_eq!(check["unit_model"], serde_json::Value::Null);
+
+    // A Studio picked: one camera on its side, with hal.toml untouched.
+    std::fs::write(dir.join("state/unit.json"), r#"{"model":"studio_2"}"#).unwrap();
+    let (system, check) = boot_and_check(&cfg);
+    assert_eq!(system["caps"]["cameras"], serde_json::json!(["upper"]));
+    assert_eq!(system["unitModel"]["selected"], "studio_2");
+    assert_eq!(
+        system["unitModel"]["cameras"],
+        serde_json::json!([{ "name": "upper", "rotate": 90 }])
+    );
+    assert_eq!(check["cameras"], serde_json::json!(["upper"]));
+    assert_eq!(check["unit_model"], "studio_2");
+
+    // A file that can't be used never keeps hald from starting.
+    std::fs::write(dir.join("state/unit.json"), "{not json").unwrap();
+    let (system, check) = boot_and_check(&cfg);
+    assert_eq!(system["caps"]["cameras"], serde_json::json!(["lower", "upper"]));
+    assert_eq!(system["unitModel"]["selected"], serde_json::Value::Null);
+    assert_eq!(check["unit_model"], serde_json::Value::Null);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn check_validates_and_reports_unknown_kinds() {
     let dir = tmp("check");

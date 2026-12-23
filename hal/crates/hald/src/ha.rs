@@ -340,6 +340,7 @@ mod tests {
                 actuators: vec![ActuatorId::Light, ActuatorId::Pump, ActuatorId::Dose1],
                 cameras: vec!["upper".into()],
             },
+            unit_model: None,
             limits: Limits {
                 pump_max_run_s: 900,
                 pump_max_duty: 30.0,

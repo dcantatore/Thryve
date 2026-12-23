@@ -9,7 +9,8 @@
  */
 import kindsFixture from '../../hal/contract/fixtures/device_kinds.json'
 import { CONTRACT_VERSION, DeviceKindInfo } from './contract'
-import type { ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, ButtonPress, CalibrationCommand, CalibrationResult, DeviceEntry, DeviceInventory, DeviceResult, DryGuard, PumpGuardCommand, Reading, SensorId, SystemInfo, TankSensorCommand } from './contract'
+import { unitProfile } from '../unit/models'
+import type { ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, ButtonPress, CalibrationCommand, CalibrationResult, CameraName, CameraSetup, DeviceEntry, DeviceInventory, DeviceResult, DryGuard, PumpGuardCommand, Reading, SensorId, SystemInfo, TankSensorCommand, UnitModel, UnitModelResult } from './contract'
 import type { HalClient, HalEvent, HalSnapshot, Unsubscribe } from './types'
 
 export interface SimHalOptions {
@@ -21,7 +22,14 @@ export interface SimHalOptions {
   tickMs?: number
   now?: () => Date
   limits?: Partial<SystemInfo['limits']>
+  /** The model already chosen, as on a unit set up earlier; unset, none is. */
+  unitModel?: UnitModel
+  /** An older hald, which reports no model and can't be given one. */
+  noUnitModel?: boolean
 }
+
+const CAMERA_ORDER: CameraName[] = ['upper', 'lower']
+const ROTATIONS = [0, 90, 180, 270]
 
 // As hald ships: a cap of 100, so an owner may choose full power; a start that names no level runs at 30.
 const SIM_DEFAULT_DUTY = 30
@@ -117,6 +125,10 @@ export class SimHal implements HalClient {
         cameras: ['upper', 'lower'],
       },
       limits: this.limits,
+    }
+    if (!opts.noUnitModel) {
+      this.system.unitModel = { selected: null, suggested: 'home_3', suggestedWhy: 'the simulator', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] }
+      if (opts.unitModel && opts.unitModel !== 'other') this.applyUnitModel(opts.unitModel, unitProfile(opts.unitModel)?.cameras ?? [])
     }
     const tickMs = opts.tickMs ?? 1000
     if (tickMs > 0) {
@@ -294,6 +306,31 @@ export class SimHal implements HalClient {
       this.emit({ type: 'alert', alert: cleared })
     }
     this.emit({ type: 'actuator', id: 'pump', state: this.pumpState() })
+  }
+
+  /** Same rules and messages as hald's `unit/model/set`. */
+  async setUnitModel(model: UnitModel, cameras?: CameraSetup[]): Promise<UnitModelResult> {
+    const requestId = `model-${model}`
+    const refuse = (detail: string): UnitModelResult => ({ requestId, ok: false, detail })
+    if (!this.system.unitModel) return refuse('this hald can\'t be set up as a model; update it')
+    const preset = unitProfile(model)
+    if (preset && cameras) return refuse('only "other" names its cameras; every other model brings its own')
+    if (!preset && !cameras) return refuse('"other" needs its cameras named')
+    const named = cameras ?? []
+    for (const [i, c] of named.entries()) {
+      if (!CAMERA_ORDER.includes(c.name)) return refuse(`camera "${c.name}": a camera is "upper" or "lower"`)
+      if (named.slice(0, i).some(b => b.name === c.name)) return refuse(`camera "${c.name}" named twice`)
+      if (!ROTATIONS.includes(c.rotate)) return refuse(`camera "${c.name}": rotate must be 0, 90, 180 or 270`)
+    }
+    this.applyUnitModel(model, preset ? preset.cameras : CAMERA_ORDER.flatMap(n => named.filter(c => c.name === n)))
+    this.emit({ type: 'system', system: this.system })
+    return { requestId, ok: true, detail: '' }
+  }
+
+  private applyUnitModel(model: UnitModel, cameras: CameraSetup[]): void {
+    const was = this.system.unitModel
+    this.system.unitModel = { selected: model, suggested: was?.suggested ?? null, suggestedWhy: was?.suggestedWhy ?? '', cameras: cameras.map(c => ({ ...c })) }
+    this.system.caps = { ...this.system.caps, cameras: cameras.map(c => c.name) }
   }
 
   async captureStill(camera: 'upper' | 'lower'): Promise<Uint8Array> {

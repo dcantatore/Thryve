@@ -125,6 +125,48 @@ describe('MqttHalClient', () => {
     await expect(slow.removeSensor('ezo_ph', 0x63)).rejects.toThrow(/did not answer the remove ezo_ph request/)
   })
 
+  it('sets the unit up as a model by requestId, and has the new system by the time hald answers', async () => {
+    const { mqtt, client } = make()
+    mqtt.fire('connect')
+    expect(mqtt.subscribed).toContain(`thryve/${U}/unit/model/result`)
+    const system = (unitModel: unknown, cameras: string[]) => ({ contract: 1, unitId: U, model: 'gardyn 3.0', halVersion: '0.1.0', caps: { sensors: [], actuators: ['light', 'pump'], cameras }, unitModel, limits: { pumpMaxRunS: 900, pumpMaxDuty: 30, waterLowCm: 16 } })
+    mqtt.msg(`thryve/${U}/system`, system({ selected: null, suggested: 'studio_2', suggestedWhy: 'one camera', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] }, ['lower', 'upper']))
+
+    const p = client.setUnitModel('studio_2')
+    const sent = JSON.parse(mqtt.published.at(-1)?.payload ?? '{}')
+    expect(mqtt.published.at(-1)?.topic).toBe(`thryve/${U}/unit/model/set`)
+    expect(sent).toEqual({ requestId: sent.requestId, model: 'studio_2' })
+    // hald publishes the system it now runs, then the result.
+    mqtt.msg(`thryve/${U}/system`, system({ selected: 'studio_2', suggested: 'studio_2', suggestedWhy: 'one camera', cameras: [{ name: 'upper', rotate: 90 }] }, ['upper']))
+    mqtt.msg(`thryve/${U}/unit/model/result`, { requestId: 'someone-else', ok: false, detail: 'not this one' })
+    mqtt.msg(`thryve/${U}/unit/model/result`, { requestId: sent.requestId, ok: true, detail: '' })
+    await expect(p).resolves.toEqual({ requestId: sent.requestId, ok: true, detail: '' })
+    expect(client.snapshot().system?.caps.cameras).toEqual(['upper'])
+    expect(client.snapshot().system?.unitModel?.selected).toBe('studio_2')
+
+    // Other names its cameras; a refusal comes back as hald worded it.
+    const other = client.setUnitModel('other', [{ name: 'upper', rotate: 180 }])
+    const asked = JSON.parse(mqtt.published.at(-1)?.payload ?? '{}')
+    expect(asked).toEqual({ requestId: asked.requestId, model: 'other', cameras: [{ name: 'upper', rotate: 180 }] })
+    mqtt.msg(`thryve/${U}/unit/model/result`, { requestId: asked.requestId, ok: false, detail: 'the upper camera is taking a photo; try again in a moment' })
+    await expect(other).resolves.toMatchObject({ ok: false, detail: 'the upper camera is taking a photo; try again in a moment' })
+  })
+
+  it('doesn\'t ask an older hald for a model, and gives up on one that never answers', async () => {
+    const { mqtt, client } = make()
+    mqtt.fire('connect')
+    mqtt.msg(`thryve/${U}/system`, { contract: 1, unitId: U, model: 'gardyn 3.0', halVersion: '0.1.0', caps: { sensors: [], actuators: [], cameras: ['upper'] }, limits: { pumpMaxRunS: 900, pumpMaxDuty: 30, waterLowCm: 16 } })
+    const before = mqtt.published.length
+    await expect(client.setUnitModel('studio_2')).resolves.toMatchObject({ ok: false, detail: 'this hald can\'t be set up as a model; update it' })
+    expect(mqtt.published).toHaveLength(before)
+
+    const quiet = new FakeMqtt()
+    const slow = new MqttHalClient({ unitId: U, mqtt: quiet, httpBase: '', devicesTimeoutMs: 10 })
+    quiet.fire('connect')
+    quiet.msg(`thryve/${U}/system`, { contract: 1, unitId: U, model: 'gardyn 3.0', halVersion: '0.1.0', caps: { sensors: [], actuators: [], cameras: [] }, unitModel: { selected: null, suggested: null, cameras: [] }, limits: { pumpMaxRunS: 900, pumpMaxDuty: 30, waterLowCm: 16 } })
+    await expect(slow.setUnitModel('home_3')).rejects.toThrow(/did not answer the model request/)
+  })
+
   it('passes on why hald refused a still, or the status if it gave no reason', async () => {
     const still = (fetchImpl: () => Promise<Response>) => new MqttHalClient({ unitId: U, mqtt: new FakeMqtt(), httpBase: '', fetchImpl: fetchImpl as unknown as typeof fetch }).captureStill('upper')
     await expect(still(async () => new Response('no good frame in 3 attempts\n', { status: 503 }))).rejects.toThrow(/^no good frame in 3 attempts$/)

@@ -9,6 +9,12 @@
     "actuators": ["light", "pump"],
     "cameras": ["upper", "lower"]
   },
+  "unitModel": {
+    "selected": "home_3",
+    "suggested": "home_3",
+    "suggestedWhy": "a DHT20 air sensor and cameras behind the USB hub",
+    "cameras": [{ "name": "upper", "rotate": 0 }, { "name": "lower", "rotate": 0 }]
+  },
   "limits": {
     "pumpMaxRunS": 900, "pumpMaxDuty": 100, "waterLowCm": 16,
     "pumpDryGuard": "both", "pumpDryGraceMs": 1200, "pumpDryGraceMinMs": 300, "pumpDryGraceMaxMs": 5000,

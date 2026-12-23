@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use hal_core::{
     topics, ActuatorCommand, AlertKind, CalibrationCommand, DeviceCommand, PumpGuardCommand, SensorId,
-    TankSensorCommand,
+    TankSensorCommand, UnitModelCommand,
 };
 use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -76,6 +76,7 @@ pub fn subscriptions(unit: &str) -> Vec<String> {
         topics::devices_set(unit),
         topics::pump_guard_set(unit),
         topics::tank_sensor_set(unit),
+        topics::unit_model_set(unit),
     ];
     v.extend(crate::ha::command_topics(unit));
     v
@@ -122,6 +123,9 @@ pub fn parse_inbound(unit: &str, topic: &str, payload: &[u8]) -> Result<Inbound,
         ["tank", "sensor", "set"] => serde_json::from_str::<TankSensorCommand>(text)
             .map(Inbound::TankSensor)
             .map_err(|e| format!("bad TankSensorCommand {text:?}: {e}")),
+        ["unit", "model", "set"] => serde_json::from_str::<UnitModelCommand>(text)
+            .map(Inbound::UnitModel)
+            .map_err(|e| format!("bad UnitModelCommand {text:?}: {e}")),
         ["ha", ..] => crate::ha::translate_command(unit, topic, text)
             .map(|(id, cmd)| Inbound::ActuatorSet(id, cmd))
             .ok_or_else(|| format!("unrecognised HA command {topic:?} = {text:?}")),
@@ -300,7 +304,49 @@ mod tests {
         assert!(s.contains(&"thryve/u1/devices/set".to_owned()));
         assert!(s.contains(&"thryve/u1/pump/guard/set".to_owned()));
         assert!(s.contains(&"thryve/u1/tank/sensor/set".to_owned()));
-        assert_eq!(s.len(), 10);
+        assert!(s.contains(&"thryve/u1/unit/model/set".to_owned()));
+        assert_eq!(s.len(), 11);
+    }
+
+    #[test]
+    fn the_unit_model_topic_takes_a_model_and_other_its_cameras() {
+        let t = "thryve/u1/unit/model/set";
+        assert_eq!(
+            parse_inbound("u1", t, br#"{"requestId":"r1","model":"studio_2"}"#).unwrap(),
+            Inbound::UnitModel(UnitModelCommand {
+                request_id: "r1".into(),
+                model: hal_core::UnitModel::Studio2,
+                cameras: None,
+            })
+        );
+        assert_eq!(
+            parse_inbound(
+                "u1",
+                t,
+                br#"{"requestId":"r2","model":"other","cameras":[{"name":"upper","rotate":90}]}"#
+            )
+            .unwrap(),
+            Inbound::UnitModel(UnitModelCommand {
+                request_id: "r2".into(),
+                model: hal_core::UnitModel::Other,
+                cameras: Some(vec![hal_core::CameraSetup {
+                    name: "upper".into(),
+                    rotate: 90,
+                }]),
+            })
+        );
+        for bad in [
+            &br#"{"requestId":"r","model":"home_9"}"#[..],
+            br#"{"model":"home_3"}"#,
+            br#"{"requestId":"r","model":"home_3","pods":30}"#,
+            br#"{"requestId":"r","model":"other","cameras":[{"name":"upper","turn":90}]}"#,
+        ] {
+            assert!(
+                parse_inbound("u1", t, bad).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
     }
 
     #[test]

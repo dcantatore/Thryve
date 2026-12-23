@@ -23,16 +23,19 @@ use hal_core::{
     topics, ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, BinarySensor, ButtonEvent,
     ButtonPress, CalibrationCommand, CalibrationResult, DeviceCommand, DeviceEntry, DeviceInventory,
     DeviceOp, DeviceResult, DeviceSource, DeviceStatus, DryGuard, PumpGuardCommand, Quality, Reading,
-    SensorId, SystemInfo, TankSensorCommand,
+    SensorId, SystemInfo, TankSensorCommand, UnitModelCommand, UnitModelInfo, UnitModelResult,
 };
 use serde::Serialize;
 use tracing::{error, info, warn};
 
-use crate::config::{SensorEntry, I2C_ADDR_RANGE};
+use crate::config::{CameraEntry, SensorEntry, I2C_ADDR_RANGE};
+use crate::devices::CameraFactory;
 use crate::fade::LightFader;
+use crate::http::{CameraHealth, SharedCamera, SharedCameras};
 use crate::kinds::SensorFactory;
 use crate::overlay::Overlay;
 use crate::state::{Persisted, StateFile};
+use crate::unit::{Choice, ChoiceFile};
 
 /// One MQTT publish (or one JSON line in `--stdout` mode).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +74,8 @@ pub enum Inbound {
     PumpGuard(PumpGuardCommand),
     /// The app asks for ranger sampling settings (`tank/sensor/set`).
     TankSensor(TankSensorCommand),
+    /// The app sets the unit up as a Gardyn model (`unit/model/set`).
+    UnitModel(UnitModelCommand),
     Button(ButtonPress),
     /// Outcome of a camera capture (from the HTTP server) → `camera_missing`.
     CameraResult {
@@ -330,6 +335,7 @@ pub struct Engine {
     camera_activity: crate::camera_activity::CameraActivity,
     snapshot: SharedSnapshot,
     devices: Devices,
+    unit_setup: UnitSetup,
     asked_dry_guard: DryGuard,
     dry_guard_why: String,
     last_wet_current_a: Option<f64>,
@@ -481,6 +487,21 @@ impl Devices {
     }
 }
 
+/// What the engine needs to set the unit up as another model while it runs.
+#[derive(Default)]
+pub struct UnitSetup {
+    /// `hal.toml`'s cameras, before any model is applied.
+    pub base: Vec<CameraEntry>,
+    /// The cameras in effect.
+    pub entries: Vec<CameraEntry>,
+    pub file: Option<ChoiceFile>,
+    /// The cameras the HTTP server serves stills from.
+    pub cameras: SharedCameras,
+    /// None where cameras can't be rebuilt; the model then can't be changed.
+    pub factory: Option<Box<dyn CameraFactory>>,
+    pub health: CameraHealth,
+}
+
 impl Engine {
     pub(crate) fn with_camera_activity(mut self, activity: crate::camera_activity::CameraActivity) -> Self {
         self.camera_activity = activity;
@@ -621,6 +642,7 @@ impl Engine {
             camera_activity: Default::default(),
             snapshot,
             devices: Devices::default(),
+            unit_setup: UnitSetup::default(),
             asked_dry_guard,
             dry_guard_why,
             last_wet_current_a,
@@ -637,6 +659,11 @@ impl Engine {
 
     pub fn with_devices(mut self, devices: Devices) -> Self {
         self.devices = devices;
+        self
+    }
+
+    pub fn with_unit(mut self, unit_setup: UnitSetup) -> Self {
+        self.unit_setup = unit_setup;
         self
     }
 
@@ -834,6 +861,7 @@ impl Engine {
             Inbound::Devices(cmd) => out.extend(self.devices_cmd(cmd, now)),
             Inbound::PumpGuard(cmd) => out.extend(self.set_guard(cmd, now)),
             Inbound::TankSensor(cmd) => out.extend(self.set_tank_sensor(cmd, now)),
+            Inbound::UnitModel(cmd) => out.extend(self.unit_model_cmd(cmd, now)),
             Inbound::Resync => out.extend(self.resync(now)),
             Inbound::Shutdown => out.extend(self.shutdown(now)),
         }
@@ -1771,6 +1799,111 @@ impl Engine {
         Ok(self.publish_caps(&entry.ids))
     }
 
+    /// `unit/model/set`: set the unit up as a model, then publish the new
+    /// `system` and the result. A refusal changes nothing.
+    fn unit_model_cmd(&mut self, cmd: UnitModelCommand, now: Now) -> Vec<Outbound> {
+        let (request_id, model) = (cmd.request_id.clone(), cmd.model);
+        let (mut out, ok, detail) = match self.set_unit_model(cmd, now) {
+            Ok(out) => {
+                info!(?model, cameras = ?self.system.caps.cameras, "unit model set");
+                (out, true, String::new())
+            }
+            Err(e) => {
+                warn!(?model, %e, "unit model refused");
+                (Vec::new(), false, e)
+            }
+        };
+        out.push(Outbound::json(
+            topics::unit_model_result(&self.unit),
+            &UnitModelResult {
+                request_id,
+                ok,
+                detail,
+            },
+            false,
+        ));
+        out
+    }
+
+    /// Checks the choice, saves it, and swaps the cameras: ones the model
+    /// doesn't have go, new ones are built, and one whose settings change is
+    /// rebuilt in place. A camera in the middle of a still can't be rebuilt, so
+    /// the choice is refused until it has finished.
+    fn set_unit_model(&mut self, cmd: UnitModelCommand, now: Now) -> Result<Vec<Outbound>, String> {
+        let choice = Choice {
+            model: cmd.model,
+            cameras: cmd.cameras,
+        };
+        let setup = choice.cameras()?;
+        let Some(factory) = self.unit_setup.factory.as_deref() else {
+            return Err("this daemon can't change its cameras while it runs".into());
+        };
+        let entries = crate::unit::apply(&self.unit_setup.base, &setup);
+        let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+
+        let shared = self.unit_setup.cameras.clone();
+        let mut live = shared.write().unwrap_or_else(|e| e.into_inner());
+        let rebuilt: Vec<(SharedCamera, &CameraEntry)> = entries
+            .iter()
+            .filter(|e| !self.unit_setup.entries.contains(e))
+            .filter_map(|e| live.get(&e.name).map(|cam| (cam.clone(), e)))
+            .collect();
+        let mut idle = Vec::with_capacity(rebuilt.len());
+        for (cam, entry) in &rebuilt {
+            match cam.try_lock() {
+                Ok(guard) => idle.push((guard, *entry)),
+                Err(std::sync::TryLockError::Poisoned(p)) => idle.push((p.into_inner(), *entry)),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return Err(format!(
+                        "the {} camera is taking a photo; try again in a moment",
+                        entry.name
+                    ));
+                }
+            }
+        }
+        if let Some(file) = &self.unit_setup.file {
+            file.save(&choice)
+                .map_err(|e| format!("could not save the model: {e}"))?;
+        }
+        for (mut guard, entry) in idle {
+            *guard = factory.build(entry);
+        }
+        let gone: Vec<String> = live.keys().filter(|n| !names.contains(n)).cloned().collect();
+        live.retain(|name, _| names.contains(name));
+        for entry in &entries {
+            if !live.contains_key(&entry.name) {
+                let cam: SharedCamera = Arc::new(std::sync::Mutex::new(factory.build(entry)));
+                live.insert(entry.name.clone(), cam);
+            }
+        }
+        // Before the map is released, so a still that was in flight on a camera
+        // now gone can't report after this.
+        let recovered = self.unit_setup.health.forget(&gone);
+        drop(live);
+
+        let was = self.system.unit_model.take();
+        self.system.unit_model = Some(UnitModelInfo {
+            selected: Some(choice.model),
+            suggested: was.as_ref().and_then(|u| u.suggested),
+            suggested_why: was.map(|u| u.suggested_why).unwrap_or_default(),
+            cameras: setup,
+        });
+        // By name, as at boot.
+        self.system.caps.cameras = shared
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        self.unit_setup.entries = entries;
+        let mut out = self.publish_caps(&[]);
+        self.update_snapshot(now);
+        if let Some(result) = recovered {
+            out.extend(self.handle(result, now));
+        }
+        Ok(out)
+    }
+
     /// Retained `system` + HA discovery after the capability set changed;
     /// `removed` sensors get their discovery entity deleted.
     fn publish_caps(&self, removed: &[SensorId]) -> Vec<Outbound> {
@@ -1831,7 +1964,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hal_core::{Caps, Limits, CONTRACT_VERSION};
+    use hal_core::{Caps, Limits, UnitModel, CONTRACT_VERSION};
 
     // Phase 1: guard against transient ranger dropouts during camera capture.
     // These tests intentionally exercise the existing alert state machine
@@ -1904,6 +2037,7 @@ mod tests {
                 actuators,
                 cameras: vec![],
             },
+            unit_model: None,
             limits: Limits {
                 pump_max_run_s: 900,
                 pump_max_duty: 100.0,
@@ -3989,5 +4123,351 @@ mod tests {
         assert!(Now::real().epoch_s > 1_700_000_000);
         let o = Outbound::json("t", &serde_json::json!({"a": 1}), false);
         assert_eq!(o.payload, r#"{"a":1}"#);
+    }
+
+    // ---- unit model --------------------------------------------------------
+
+    /// A camera that answers with its name and how far its stills are turned.
+    struct Turned(String, u16);
+    impl hal_core::Camera for Turned {
+        fn name(&self) -> &str {
+            &self.0
+        }
+        fn capture(&mut self) -> Result<Vec<u8>, hal_core::DeviceError> {
+            Ok(format!("{}:{}", self.0, self.1).into_bytes())
+        }
+    }
+
+    /// Builds [`Turned`] cameras and counts them.
+    struct TurnedCameras(Arc<std::sync::atomic::AtomicUsize>);
+    impl CameraFactory for TurnedCameras {
+        fn build(&self, entry: &CameraEntry) -> Box<dyn hal_core::Camera> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::new(Turned(entry.name.clone(), entry.rotate))
+        }
+    }
+
+    struct UnitRig {
+        rig: Rig,
+        cameras: SharedCameras,
+        health: CameraHealth,
+        built: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl UnitRig {
+        fn set(&mut self, model: UnitModel, cameras: Option<&[(&str, u16)]>) -> Vec<Outbound> {
+            let cmd = UnitModelCommand {
+                request_id: format!("{model:?}"),
+                model,
+                cameras: cameras.map(|named| {
+                    named
+                        .iter()
+                        .map(|(name, rotate)| hal_core::CameraSetup {
+                            name: (*name).into(),
+                            rotate: *rotate,
+                        })
+                        .collect()
+                }),
+            };
+            self.rig.engine.handle(Inbound::UnitModel(cmd), self.rig.now)
+        }
+
+        /// What each camera the HTTP server would serve answers with.
+        fn stills(&self) -> Vec<String> {
+            let live = self.cameras.read().unwrap();
+            live.values()
+                .map(|cam| String::from_utf8(cam.lock().unwrap().capture().unwrap()).unwrap())
+                .collect()
+        }
+
+        fn saved(&self) -> Option<Choice> {
+            ChoiceFile::new(&self.rig.dir).load()
+        }
+
+        fn built(&self) -> usize {
+            self.built.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    /// A unit whose hal.toml lists `base`, with no model chosen yet.
+    fn unit_rig(tag: &str, base: Vec<CameraEntry>) -> UnitRig {
+        let Rig {
+            mut engine,
+            world,
+            now,
+            snapshot,
+            dir,
+            ..
+        } = rig(vec![], false, tag);
+        let built = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cameras: SharedCameras = Arc::new(RwLock::new(crate::devices::build_cameras(
+            &TurnedCameras(Arc::default()),
+            &base,
+        )));
+        let health = CameraHealth::default();
+        engine.system.caps.cameras = cameras.read().unwrap().keys().cloned().collect();
+        engine.system.unit_model = Some(UnitModelInfo {
+            selected: None,
+            suggested: Some(UnitModel::Studio2),
+            suggested_why: "one camera on the Pi's own USB port, with no hub".into(),
+            cameras: crate::unit::setup_of(&base),
+        });
+        let engine = engine.with_unit(UnitSetup {
+            base: base.clone(),
+            entries: base,
+            file: Some(ChoiceFile::new(&dir)),
+            cameras: cameras.clone(),
+            factory: Some(Box::new(TurnedCameras(built.clone()))),
+            health: health.clone(),
+        });
+        UnitRig {
+            rig: Rig {
+                engine,
+                world,
+                now,
+                snapshot,
+                dir,
+                steps: 0,
+            },
+            cameras,
+            health,
+            built,
+        }
+    }
+
+    fn stock_cameras() -> Vec<CameraEntry> {
+        crate::config::Config::default().camera
+    }
+
+    #[test]
+    fn a_unit_set_up_as_a_studio_has_one_camera_turned_on_its_side() {
+        let mut r = unit_rig("unit-studio", stock_cameras());
+        r.rig.engine.boot(r.rig.now);
+        assert_eq!(r.stills(), ["lower:0", "upper:0"]);
+
+        let out = r.set(UnitModel::Studio2, None);
+        let res = payload(&out, "thryve/u1/unit/model/result");
+        assert_eq!(
+            (
+                res["ok"].as_bool(),
+                res["requestId"].as_str(),
+                res["detail"].as_str()
+            ),
+            (Some(true), Some("Studio2"), Some(""))
+        );
+        let sys = payload(&out, "thryve/u1/system");
+        assert_eq!(sys["caps"]["cameras"], serde_json::json!(["upper"]));
+        assert_eq!(
+            sys["unitModel"],
+            serde_json::json!({
+                "selected": "studio_2",
+                "suggested": "studio_2",
+                "suggestedWhy": "one camera on the Pi's own USB port, with no hub",
+                "cameras": [{ "name": "upper", "rotate": 90 }],
+            })
+        );
+        assert!(out.iter().all(|o| o.topic != "thryve/u1/system" || o.retain));
+        // The stills the HTTP server serves follow at once, with no restart.
+        assert_eq!(r.stills(), ["upper:90"]);
+        let snap = r.rig.snapshot.read().unwrap().system.clone().unwrap();
+        assert_eq!(snap.caps.cameras, ["upper"]);
+        assert_eq!(snap.unit_model.unwrap().selected, Some(UnitModel::Studio2));
+        // And it is kept for the next boot.
+        assert_eq!(r.saved().map(|c| c.model), Some(UnitModel::Studio2));
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn going_back_to_a_home_brings_the_second_camera_back_unturned() {
+        let mut r = unit_rig("unit-back", stock_cameras());
+        r.set(UnitModel::Studio2, None);
+        let out = r.set(UnitModel::Home3, None);
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        assert_eq!(r.stills(), ["lower:0", "upper:0"]);
+        let sys = payload(&out, "thryve/u1/system");
+        assert_eq!(sys["caps"]["cameras"], serde_json::json!(["lower", "upper"]));
+        assert_eq!(
+            sys["unitModel"]["cameras"],
+            serde_json::json!([{ "name": "upper", "rotate": 0 }, { "name": "lower", "rotate": 0 }])
+        );
+        assert_eq!(sys["unitModel"]["selected"], "home_3");
+        assert_eq!(r.saved().map(|c| c.model), Some(UnitModel::Home3));
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn other_sets_up_the_cameras_it_names() {
+        let mut r = unit_rig("unit-other", stock_cameras());
+        let out = r.set(UnitModel::Other, Some(&[("lower", 180)]));
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        assert_eq!(r.stills(), ["lower:180"]);
+        let sys = payload(&out, "thryve/u1/system");
+        assert_eq!(
+            sys["unitModel"]["cameras"],
+            serde_json::json!([{ "name": "lower", "rotate": 180 }])
+        );
+        assert_eq!(sys["unitModel"]["selected"], "other");
+
+        // A unit with no cameras at all.
+        let out = r.set(UnitModel::Other, Some(&[]));
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        assert!(r.stills().is_empty());
+        assert_eq!(
+            payload(&out, "thryve/u1/system")["caps"]["cameras"],
+            serde_json::json!([])
+        );
+        let saved = r.saved().unwrap();
+        assert_eq!((saved.model, saved.cameras), (UnitModel::Other, Some(vec![])));
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_model_that_cant_be_taken_changes_nothing() {
+        let mut r = unit_rig("unit-refused", stock_cameras());
+        for (model, cameras, why) in [
+            (
+                UnitModel::Other,
+                Some(&[("upper", 45)][..]),
+                "rotate must be 0, 90, 180 or 270",
+            ),
+            (UnitModel::Other, None, "needs its cameras named"),
+            (UnitModel::Studio2, Some(&[("upper", 0)][..]), "only \"other\""),
+        ] {
+            let out = r.set(model, cameras);
+            let res = payload(&out, "thryve/u1/unit/model/result");
+            assert_eq!(res["ok"], false, "{model:?}");
+            assert!(res["detail"].as_str().unwrap().contains(why), "{res}");
+            assert_eq!(topics_of(&out), ["thryve/u1/unit/model/result"]);
+        }
+        assert_eq!(r.stills(), ["lower:0", "upper:0"]);
+        assert_eq!(r.rig.engine.system.unit_model.as_ref().unwrap().selected, None);
+        assert_eq!(r.rig.engine.system.caps.cameras, ["lower", "upper"]);
+        assert_eq!(r.saved(), None);
+        assert_eq!(r.built(), 0);
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_camera_in_the_middle_of_a_still_holds_the_model_back() {
+        let mut r = unit_rig("unit-busy", stock_cameras());
+        let upper = r.cameras.read().unwrap().get("upper").cloned().unwrap();
+        let taking = upper.lock().unwrap();
+        let out = r.set(UnitModel::Studio2, None);
+        let res = payload(&out, "thryve/u1/unit/model/result");
+        assert_eq!(res["ok"], false);
+        assert_eq!(
+            res["detail"],
+            "the upper camera is taking a photo; try again in a moment"
+        );
+        // Nothing was saved or swapped: the lower camera is still there.
+        assert_eq!(r.saved(), None);
+        assert_eq!(r.cameras.read().unwrap().len(), 2);
+        assert_eq!(r.rig.engine.system.caps.cameras, ["lower", "upper"]);
+        drop(taking);
+
+        let out = r.set(UnitModel::Studio2, None);
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        assert_eq!(r.stills(), ["upper:90"]);
+        // The same camera slot, so a request already waiting on it gets the turned one.
+        assert!(Arc::ptr_eq(
+            &upper,
+            r.cameras.read().unwrap().get("upper").unwrap()
+        ));
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_model_with_the_cameras_already_in_place_rebuilds_none() {
+        let mut r = unit_rig("unit-same", stock_cameras());
+        let upper = r.cameras.read().unwrap().get("upper").cloned().unwrap();
+        // Even mid-still: nothing of this camera changes.
+        let taking = upper.lock().unwrap();
+        let out = r.set(UnitModel::Home3, None);
+        drop(taking);
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        assert_eq!(
+            payload(&out, "thryve/u1/system")["unitModel"]["selected"],
+            "home_3"
+        );
+        assert_eq!(r.built(), 0);
+        assert_eq!(r.stills(), ["lower:0", "upper:0"]);
+
+        // A Home 4.0 has the same two: the model changes, the cameras don't.
+        r.set(UnitModel::Home4, None);
+        assert_eq!(r.built(), 0);
+        assert_eq!(r.saved().map(|c| c.model), Some(UnitModel::Home4));
+        // A Studio rebuilds the one it turns and drops the other.
+        r.set(UnitModel::Studio2, None);
+        assert_eq!(r.built(), 1);
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_hand_written_studio_config_is_left_as_it_is_when_the_model_is_picked() {
+        // The one-camera block a Studio owner added to hal.toml before there was a model to pick.
+        let mut by_hand = stock_cameras();
+        by_hand.truncate(1);
+        by_hand[0].rotate = 90;
+        let mut r = unit_rig("unit-by-hand", by_hand);
+        assert_eq!(r.stills(), ["upper:90"]);
+        let out = r.set(UnitModel::Studio2, None);
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        assert_eq!(r.built(), 0);
+        assert_eq!(r.stills(), ["upper:90"]);
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_camera_the_unit_gives_up_stops_holding_camera_missing_up() {
+        let mut r = unit_rig("unit-missing", stock_cameras());
+        r.rig.engine.boot(r.rig.now);
+        let (tx, rx) = std::sync::mpsc::channel();
+        // A Studio set up as a Home: the lower camera it doesn't have keeps failing.
+        r.health.report("lower", Some("no such device".into()), &tx);
+        let out = r.rig.engine.handle(rx.recv().unwrap(), r.rig.now);
+        assert_eq!(payload(&out, "thryve/u1/alert/camera_missing")["active"], true);
+
+        let out = r.set(UnitModel::Studio2, None);
+        assert_eq!(payload(&out, "thryve/u1/unit/model/result")["ok"], true);
+        let alert = payload(&out, "thryve/u1/alert/camera_missing");
+        assert_eq!(
+            (alert["active"].as_bool(), alert["detail"].as_str()),
+            (Some(false), Some(""))
+        );
+
+        // But a camera it keeps still counts: its failure stays up.
+        r.set(UnitModel::Home3, None);
+        r.health.report("lower", Some("no such device".into()), &tx);
+        r.rig.engine.handle(rx.recv().unwrap(), r.rig.now);
+        r.health.report("upper", Some("torn".into()), &tx);
+        r.rig.engine.handle(rx.recv().unwrap(), r.rig.now);
+        let out = r.set(UnitModel::Studio2, None);
+        let alert = payload(&out, "thryve/u1/alert/camera_missing");
+        assert_eq!(
+            (alert["active"].as_bool(), alert["detail"].as_str()),
+            (Some(true), Some("upper camera: torn"))
+        );
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_daemon_that_cant_rebuild_cameras_refuses_a_model() {
+        let mut r = rig(vec![], false, "unit-no-factory");
+        let out = r.engine.handle(
+            Inbound::UnitModel(UnitModelCommand {
+                request_id: "r1".into(),
+                model: UnitModel::Studio2,
+                cameras: None,
+            }),
+            r.now,
+        );
+        let res = payload(&out, "thryve/u1/unit/model/result");
+        assert_eq!(res["ok"], false);
+        assert_eq!(
+            res["detail"],
+            "this daemon can't change its cameras while it runs"
+        );
+        assert_eq!(topics_of(&out), ["thryve/u1/unit/model/result"]);
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 }
