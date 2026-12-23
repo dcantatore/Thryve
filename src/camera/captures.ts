@@ -57,6 +57,13 @@ type Cam = 'upper' | 'lower'
 /** What a unit has until hald says otherwise, as HomeKit and Home Assistant also assume. */
 const BOTH: readonly Cam[] = ['upper', 'lower']
 
+/** Asked for a camera hald doesn't report for this unit. It isn't a failed camera: trying again can't help. */
+export class NoSuchCamera extends Error {
+  constructor(readonly camera: Cam) {
+    super(`this unit has no ${camera} camera`)
+  }
+}
+
 /** The latest full-size pod-ID still of a camera (#224). Kept apart from the captures. */
 export interface PodIdStill {
   camera: Cam
@@ -131,7 +138,7 @@ export class CaptureService {
 
   async capture(camera: Cam): Promise<Capture> {
     // Not a failure of the camera: there is none, so there is nothing to alert on.
-    if (!this.cameras().includes(camera)) throw new Error(`this unit has no ${camera} camera`)
+    if (!this.cameras().includes(camera)) throw new NoSuchCamera(camera)
     let bytes: Uint8Array
     try {
       bytes = await this.o.hal.captureStill(camera)

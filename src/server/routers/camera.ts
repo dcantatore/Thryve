@@ -1,10 +1,16 @@
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
+import { NoSuchCamera } from '../../camera/captures'
 import { publicProcedure, router } from '../trpc'
 
 const Cam = z.enum(['upper', 'lower'])
 const CaptureOut = z.object({ id: z.string(), camera: Cam, ts: z.string(), path: z.string(), bytes: z.number(), url: z.string() })
 const PodIdOut = z.object({ camera: Cam, ts: z.string(), bytes: z.number(), url: z.string() })
+
+/** A camera the unit doesn't have is NOT_FOUND for good. One that failed is SERVICE_UNAVAILABLE: it may answer next time. */
+function refused(e: unknown): TRPCError {
+  return new TRPCError({ code: e instanceof NoSuchCamera ? 'NOT_FOUND' : 'SERVICE_UNAVAILABLE', message: (e as Error).message })
+}
 
 export const cameraRouter = router({
   list: publicProcedure
@@ -31,7 +37,7 @@ export const cameraRouter = router({
         return { ...c, url: `/api/captures/${c.id}.jpg` }
       }
       catch (e) {
-        throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: (e as Error).message })
+        throw refused(e)
       }
     }),
   capturePodId: publicProcedure
