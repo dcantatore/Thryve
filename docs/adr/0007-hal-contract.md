@@ -33,6 +33,8 @@ Prefix `seedypod/<unit-id>/`. Payloads JSON, SI units, RFC 3339 timestamps.
 | `devices` | hald→ | yes | `DeviceInventory {sensors, addable}` — configured devices with status, and `SensorKind` descriptors (label, ids, bus, default address, calibration steps) for what can be added (added 2026-10-31) |
 | `devices/set` | →hald | — | `DeviceCommand {requestId, op: add∣remove, kind, addr}`; only app-added sensors can be removed |
 | `devices/result` | hald→ | no | `DeviceResult {requestId, ok, detail}` |
+| `unit/model/set` | →hald | — | `UnitModelCommand {requestId, model, cameras?}`: set the unit up as a Gardyn model; `cameras` goes with `other` only (added 2026-12-23, ADR 0037) |
+| `unit/model/result` | hald→ | no | `UnitModelResult {requestId, ok, detail}`, after the `system` it changed |
 | `actuator/<id>/state` | hald→ | yes | `ActuatorState {on, level, since, fault, remainingS}` |
 | `actuator/<id>/set` | →hald | — | `ActuatorCommand {on?, level?, durationS?}`; hald clamps or refuses |
 | `event/button` | hald→ | no | `{press: single∣double∣long}` |
