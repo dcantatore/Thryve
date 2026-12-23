@@ -1,7 +1,7 @@
 import { Box, LayoutGrid, Minus, Pencil, Plus, Sprout, TriangleAlert } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
-import { ZONE_COLOR } from '@/src/components/Grow/lightZones'
+import { towerModel, ZONE_COLOR } from '@/src/components/Grow/lightZones'
 import { PlantThumb, podForm } from '@/src/components/Grow/PlantThumb'
 import { thinText } from '@/src/components/Grow/PlantCare'
 import { PLANNED_FORM, type PodStatus } from '@/src/components/Grow/towerLayout'
@@ -10,6 +10,7 @@ import { TowerView } from '@/src/components/Grow/TowerView'
 import { Button, Card, CardHeader, GhostIcon, SectionLabel } from '@/src/components/ds/core'
 import { SegmentedControl, TextField } from '@/src/components/ds/forms'
 import { PageHeader } from '@/src/components/ds/layout'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { trpc } from '@/src/utils/trpc'
 import { CustomPlantDialog, type EditablePlant } from '@/src/components/Plan/CustomPlantDialog'
 import { SavedPlans } from '@/src/components/Plan/SavedPlans'
@@ -193,7 +194,10 @@ export function planPods(slots: Slot[], bySlot: Map<number, Assignment>, planted
 
 export function PlanPage({ catalogPlant }: { catalogPlant?: string } = {}) {
   const utils = trpc.useUtils()
-  const [model, setModel] = useState<Model>('home')
+  // The page opens on the Gardyn this unit is set up as; the switch still plans for the other one.
+  const { layout: unitLayout } = useUnitLayout()
+  const [chosen, setModel] = useState<Model | null>(null)
+  const model: Model = chosen ?? (unitLayout ? towerModel(unitLayout.pods, unitLayout.columns) : 'home')
   const [savedFilter, setFilter] = useState<{ plant: string | undefined, q: string, cat: Category | 'all' }>({ plant: catalogPlant, q: catalogPlant ?? '', cat: 'all' })
   // A new deep link changes the catalog filter without remounting a draft plan.
   const filter = savedFilter.plant === catalogPlant ? savedFilter : { plant: catalogPlant, q: catalogPlant ?? '', cat: 'all' as const }

@@ -28,6 +28,8 @@ const { state, calls, invalidate } = vi.hoisted(() => ({
     layoutPending: false,
     podsPending: false,
     loading: false,
+    /** What `unit.get` answers; unset, the unit hasn't answered. */
+    unit: undefined as unknown,
   },
   calls: { catalog: vi.fn(), layout: vi.fn(), save: vi.fn(), apply: vi.fn(), remove: vi.fn(), addPlant: vi.fn(), updatePlant: vi.fn(), removePlant: vi.fn(), swapPods: vi.fn() },
   invalidate: vi.fn(),
@@ -54,6 +56,8 @@ vi.mock('@/src/utils/trpc', async () => {
   return {
     trpc: {
       useUtils: () => ({ planner: { invalidate, plans: { invalidate } }, grow: { invalidate }, vision: { seenEmpty: { invalidate } } }),
+      // Unset in most tests: the unit hasn't answered, so the page opens on a Home.
+      unit: { get: { useQuery: () => ({ data: state.unit }) } },
       planner: {
         zones: { useQuery: ({ model }: { model: Model }) => ({ data: state.loading ? undefined : { ...MODELS[model], slots: slots(model), counts: zoneCounts(model) } }) },
         catalog: { useQuery: (i: { q?: string, category?: string }) => {
@@ -89,6 +93,7 @@ beforeEach(() => {
   state.seenEmpty = []
   state.layoutPending = false
   state.loading = false
+  state.unit = undefined
   state.podsPending = false
   for (const f of [...Object.values(calls), invalidate]) f.mockReset()
   tower.props = null
@@ -186,6 +191,18 @@ describe('PlanPage', () => {
     expect(screen.getByText(/0 planned · 30 empty/)).toBeTruthy()
     expect(screen.getByText(/Pick plants above, then save a plan/)).toBeTruthy()
     expect(screen.queryByText('Sowing schedule')).toBeNull()
+  })
+
+  it('opens on the Gardyn the unit is set up as, and still switches to the other', () => {
+    state.unit = { layout: { pods: 16, columns: 2, cameras: [{ name: 'upper', pods: [1, 16] }] }, model: { selected: 'studio_2', suggested: 'studio_2', suggestedWhy: '' } }
+    render(<PlanPage />)
+    expect(screen.getByRole('tab', { name: 'Studio · 16' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText(/0 planned · 16 empty/)).toBeTruthy()
+    expect(screen.getByText('High 5')).toBeTruthy()
+    expect(calls.layout).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'studio' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Home · 30' }))
+    expect(screen.getByText(/0 planned · 30 empty/)).toBeTruthy()
+    expect(screen.getByText('High 12')).toBeTruthy()
   })
 
   it('switches to the Studio grid', () => {
