@@ -107,6 +107,33 @@ describe('tower scene', () => {
     tower.dispose()
   })
 
+  it('gives a Home a light bar either side and a Studio a single one, in front of the gap between its columns', () => {
+    const bars = (tower: ReturnType<typeof createTower>) => tower.root.children.filter(o => o.name === 'light-bar')
+    const home = createTower(THREE, 30)
+    expect(bars(home).map(b => Math.sign(b.position.x))).toEqual([-1, 1])
+    // Each one's LEDs face in, towards the plants.
+    expect(bars(home).map(b => Math.sign(b.rotation.y))).toEqual([-1, 1])
+    home.dispose()
+
+    const studio = createTower(THREE, 16)
+    expect(bars(studio)).toHaveLength(1)
+    const [bar] = bars(studio)
+    expect([bar?.position.x, bar?.rotation.y]).toEqual([0, 0])
+    // In front of the columns, its LEDs on the side that faces them.
+    expect(bar?.position.z).toBeGreaterThan(0.06)
+    expect(bar?.children[0]?.position.z).toBeLessThan(0)
+    // The one bar still lights with the level, and is still the light to click.
+    studio.update({ pods: [], waterPct: 50, lightLevel: 80, hovered: null, selected: null })
+    expect(((bar?.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(0)
+    expect(studio.targetOf(bar)).toEqual({ kind: 'part', part: 'light' })
+    studio.dispose()
+
+    // A tower set up with its own columns goes by them: two columns, one bar.
+    const custom = createTower(THREE, 20, DARK_PALETTE, 2)
+    expect(bars(custom)).toHaveLength(1)
+    custom.dispose()
+  })
+
   it('makes the light bars and the tank clickable', () => {
     const tower = createTower(THREE, 30)
     const parts = new Set(tower.pickables.map(o => tower.targetOf(o)).filter(t => t?.kind === 'part').map(t => t?.kind === 'part' && t.part))
