@@ -56,7 +56,7 @@ vi.mock('@/src/utils/trpc', () => {
     trpc: {
       useUtils: () => ({ vision: { invalidate } }),
       // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
-      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
+      unit: { get: { useQuery: () => ({ data: data.get('unit'), isLoading: data.get('unitLoading') === true }) } },
       vision: { analyzers: query('analyzers'), status: query('status'), podTrends: query('podTrends'), allPodSeries: query('allPodSeries'), compare: query('compare'), capture: query('capture'), frameQuality: query('frameQuality'), regions: query('regions'), suggestions: query('suggestions'), labels: query('labels'), labelStats: query('labelStats'), podCodes: query('podCodes'), boxesOff: query('boxesOff'), agreement: query('agreement'), podLabels: query('podLabels'), setPrimary: mutation('setPrimary'), rerun: mutation('rerun'), setRegions: mutation('setRegions') },
       camera: { list: query('frames'), get: query('still') },
       grow: { pods: query('pods'), current: query('current') },
@@ -251,6 +251,20 @@ describe('AnalysisPage', () => {
     expect(screen.getByText('pods 1–15')).toBeTruthy()
     expect(screen.getByText('pods 16–30')).toBeTruthy()
     expect(screen.getByRole('tablist', { name: 'Camera' })).toBeTruthy()
+  })
+
+  it('shows no camera\'s photo while the unit\'s layout is on its way, so a Studio never flashes a second one', () => {
+    data.set('unitLoading', true)
+    const { unmount } = render(<AnalysisPage />)
+    expect(screen.queryByAltText(/upper camera|lower camera/)).toBeNull()
+    expect(screen.queryByText(/pods 1–15|pods 16–30/)).toBeNull()
+    expect(screen.queryByRole('tablist', { name: 'Camera' })).toBeNull()
+    unmount()
+    data.delete('unitLoading')
+    data.set('unit', { layout: { pods: 16, columns: 2, cameras: [{ name: 'upper', pods: [1, 16] }] }, model: { selected: 'studio_2', suggested: 'studio_2', suggestedWhy: '' } })
+    render(<AnalysisPage />)
+    expect(screen.getByAltText(/upper camera/)).toBeTruthy()
+    expect(screen.queryByAltText(/lower camera/)).toBeNull()
   })
 
   it('on a Studio shows its one camera over all 16 pods, with no camera to switch to', () => {

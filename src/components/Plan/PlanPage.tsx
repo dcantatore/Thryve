@@ -195,7 +195,7 @@ export function planPods(slots: Slot[], bySlot: Map<number, Assignment>, planted
 export function PlanPage({ catalogPlant }: { catalogPlant?: string } = {}) {
   const utils = trpc.useUtils()
   // The page opens on the Gardyn this unit is set up as; the switch still plans for the other one.
-  const { layout: unitLayout } = useUnitLayout()
+  const { layout: unitLayout, loading: unitLoading } = useUnitLayout()
   const [chosen, setModel] = useState<Model | null>(null)
   const model: Model = chosen ?? (unitLayout ? towerModel(unitLayout.pods, unitLayout.columns) : 'home')
   const [savedFilter, setFilter] = useState<{ plant: string | undefined, q: string, cat: Category | 'all' }>({ plant: catalogPlant, q: catalogPlant ?? '', cat: 'all' })
@@ -225,7 +225,8 @@ export function PlanPage({ catalogPlant }: { catalogPlant?: string } = {}) {
     }
   }
 
-  const zones = trpc.planner.zones.useQuery({ model })
+  // The tower waits for the unit's answer, so a Studio isn't laid out as a Home first.
+  const zones = trpc.planner.zones.useQuery({ model }, { enabled: !unitLoading })
   // Every plant, custom ones included, so saved plans can name theirs.
   const everything = trpc.planner.catalog.useQuery({})
   const term = q.trim().toLowerCase()
@@ -237,7 +238,7 @@ export function PlanPage({ catalogPlant }: { catalogPlant?: string } = {}) {
   const [edited, setEdited] = useState<Overrides | undefined>(undefined)
   const overrides = edited ?? opened?.overrides ?? DEFAULT_OVERRIDES
   const start = opened?.start ?? undefined
-  const layout = trpc.planner.layout.useQuery({ model, plants: request, respectExisting: true, overrides }, { enabled: true })
+  const layout = trpc.planner.layout.useQuery({ model, plants: request, respectExisting: true, overrides }, { enabled: !unitLoading })
   const sowing = trpc.planner.sowing.useQuery({ plants: request, mode, ...(start && { start }) }, { enabled: request.length > 0 })
   const pods = trpc.grow.pods.useQuery()
   const plans = trpc.planner.plans.useQuery()
@@ -304,17 +305,19 @@ export function PlanPage({ catalogPlant }: { catalogPlant?: string } = {}) {
         right={(
           <div className="flex flex-wrap gap-2">
             {!noWebGL && <SegmentedControl<View> size="sm" ariaLabel="Plan view" value={shown} onChange={chooseView} options={VIEWS} />}
-            <SegmentedControl<Model>
-              size="sm"
-              value={model}
-              onChange={(m) => {
-                setModel(m)
-                setSelected(null)
-                choosePair(NO_MOVE)
-                setEdited(undefined)
-              }}
-              options={[{ value: 'home', label: 'Home · 30' }, { value: 'studio', label: 'Studio · 16' }]}
-            />
+            {!unitLoading && (
+              <SegmentedControl<Model>
+                size="sm"
+                value={model}
+                onChange={(m) => {
+                  setModel(m)
+                  setSelected(null)
+                  choosePair(NO_MOVE)
+                  setEdited(undefined)
+                }}
+                options={[{ value: 'home', label: 'Home · 30' }, { value: 'studio', label: 'Studio · 16' }]}
+              />
+            )}
           </div>
         )}
       />

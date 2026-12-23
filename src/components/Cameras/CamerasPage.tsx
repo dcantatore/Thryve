@@ -101,9 +101,11 @@ export function CamerasPage() {
   const system = trpc.system.info.useQuery()
   const [now] = useState(() => Date.now())
   const interval = settings.data?.captureIntervalMin ?? 0
+  // Nothing while the unit's first answers are on their way: a slow unit would otherwise flash a camera it doesn't have.
+  const loading = unit.loading || system.isLoading === true
   // Both until hald has reported, as the capture loop, HomeKit and Home Assistant assume.
   const has = system.data?.system?.caps.cameras
-  const cams = [upper, lower].filter(c => !has || has.includes(c.camera))
+  const cams = loading ? [] : [upper, lower].filter(c => !has || has.includes(c.camera))
   const recent = cams.flatMap(c => c.frames).filter(f => now - Date.parse(f.ts) <= 2 * DAY).length
   const busy = cams.some(c => c.capture.isPending)
   /** One after the other, carrying on past a failure. */
@@ -126,7 +128,7 @@ export function CamerasPage() {
         <Button variant="primary" icon={Aperture} disabled={busy || cams.length === 0} onClick={captureAll}>{busy ? 'Capturing…' : cams.length === 2 ? 'Capture both' : 'Capture'}</Button>
       </div>
 
-      {cams.length === 0 && (
+      {!loading && cams.length === 0 && (
         <div className="flex flex-col items-center gap-2.5 rounded-[14px] border border-line bg-surface p-6 text-center text-[13px] text-fg-2" data-testid="no-cameras">
           <CameraOff size={16} />
           <div className="font-medium text-fg">No cameras on this unit</div>

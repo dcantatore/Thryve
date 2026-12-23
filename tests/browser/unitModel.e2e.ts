@@ -42,7 +42,8 @@ test('Settings sets the unit up as a Studio, and Grow and Cameras follow', async
   // The planner opens on the unit's own tower, and can still plan for the other.
   await page.goto('/plan')
   await expect(page.getByRole('tab', { name: 'Studio · 16' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText(/0 planned · 16 empty/)).toBeVisible()
+  await expect(page.getByText('High 5')).toBeVisible()
+  await expect(page.getByText('Low 2')).toBeVisible()
 })
 
 test('a pod that still holds a plant keeps the tower its size', async ({ page }) => {

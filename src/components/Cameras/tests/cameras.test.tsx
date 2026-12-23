@@ -19,7 +19,7 @@ vi.mock('@/src/utils/trpc', async () => {
     trpc: {
       useUtils: () => ({ camera: { invalidate }, alerts: { invalidate } }),
       // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
-      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
+      unit: { get: { useQuery: () => ({ data: data.get('unit'), isLoading: data.get('unitLoading') === true }) } },
       camera: {
         list: { useQuery: (input: { camera: string }) => ({ data: data.get(`frames-${input.camera}`) }) },
         capture: { useMutation: (o?: { onSettled?: () => void }) => {
@@ -57,7 +57,7 @@ vi.mock('@/src/utils/trpc', async () => {
       settings: { get: { useQuery: () => ({ data: data.get('settings') }) } },
       alerts: { list: { useQuery: () => ({ data: data.get('alerts') }) } },
       // Unset in most tests: hald hasn't reported, so the page shows both cameras.
-      system: { info: { useQuery: () => ({ data: data.get('system') }) } },
+      system: { info: { useQuery: () => ({ data: data.get('system'), isLoading: data.get('systemLoading') === true }) } },
     },
   }
 })
@@ -183,6 +183,27 @@ describe('CamerasPage', () => {
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByText(/The camera is a USB module plugged straight into the Pi, not a second Raspberry Pi\./)).toBeTruthy()
     expect(dialog.queryByText(/hub/)).toBeNull()
+  })
+
+  it('shows no camera, and doesn\'t say there are none, while the unit\'s first answers are on their way', () => {
+    data.set('alerts', [])
+    // A slow unit: the layout, then what hald reports, arrive after the page has drawn.
+    for (const waiting of ['unitLoading', 'systemLoading']) {
+      data.set(waiting, true)
+      render(<CamerasPage />)
+      expect(screen.queryByTestId('camera-upper')).toBeNull()
+      expect(screen.queryByTestId('camera-lower')).toBeNull()
+      expect(screen.queryByTestId('no-cameras')).toBeNull()
+      expect(screen.getByText('Capture').closest('button')?.disabled).toBe(true)
+      cleanup()
+      data.delete(waiting)
+    }
+    // Answered: a Studio's one camera, with no second one having flashed by.
+    data.set('system', { system: { caps: { cameras: ['upper'] } } })
+    data.set('unit', STUDIO)
+    render(<CamerasPage />)
+    expect(screen.getByTestId('camera-upper')).toBeTruthy()
+    expect(screen.queryByTestId('camera-lower')).toBeNull()
   })
 
   it('says so when the unit has no cameras, and only then', () => {
