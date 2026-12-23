@@ -29,12 +29,12 @@ const amount = (value: number, unit: string) => {
   return `${d.value} ${d.unit}`
 }
 
-/** "2 cameras", "1 camera, turned 90°", "no cameras". */
+/** "2 cameras", "1 camera, rotated 90°", "no cameras". */
 export function camerasText(cameras: ReadonlyArray<{ rotate: number }>): string {
   if (cameras.length === 0) return 'no cameras'
-  const turned = cameras.filter(c => c.rotate !== 0)
-  const turns = [...new Set(turned.map(c => c.rotate))]
-  const how = turned.length === 0 ? '' : turned.length === cameras.length && turns.length === 1 ? `, turned ${turns[0]}°` : `, ${turned.length} turned`
+  const rotated = cameras.filter(c => c.rotate !== 0)
+  const angles = [...new Set(rotated.map(c => c.rotate))]
+  const how = rotated.length === 0 ? '' : rotated.length === cameras.length && angles.length === 1 ? `, rotated ${angles[0]}°` : `, ${rotated.length} rotated`
   return `${plural(cameras.length, 'camera')}${how}`
 }
 
@@ -197,7 +197,7 @@ function Field({ label, children }: { label: string, children: React.ReactNode }
   )
 }
 
-/** Other's own options: the cameras and each one's turn, the pods and columns, and the tank. */
+/** Other's own options: the cameras and each one's rotation, the pods and columns, and the tank. */
 function OtherFields({ other, onChange, disabled }: { other: OtherDraft, onChange: (o: OtherDraft) => void, disabled: boolean }) {
   const setCount = (n: number) => onChange({ ...other, cameras: CAMERA_ORDER.slice(0, n).map(name => other.cameras.find(c => c.name === name) ?? { name, rotate: 0 }) })
   const setRotate = (name: CameraName, rotate: CameraRotation) => onChange({ ...other, cameras: other.cameras.map(c => (c.name === name ? { ...c, rotate } : c)) })
@@ -207,8 +207,8 @@ function OtherFields({ other, onChange, disabled }: { other: OtherDraft, onChang
         <SegmentedControl size="sm" ariaLabel="Cameras" value={String(other.cameras.length)} options={[{ value: '0', label: 'None' }, { value: '1', label: 'One' }, { value: '2', label: 'Two' }].map(o => ({ ...o, disabled }))} onChange={v => setCount(Number(v))} />
       </Field>
       {other.cameras.map(c => (
-        <Field key={c.name} label={`${c.name === 'upper' ? 'Upper' : 'Lower'} camera's photos turned`}>
-          <SelectValue label={`${c.name === 'upper' ? 'Upper' : 'Lower'} camera rotation`} disabled={disabled} value={c.rotate} options={ROTATIONS.map(r => ({ value: r, label: r === 0 ? 'Not turned' : `${r}° clockwise` }))} onChange={r => setRotate(c.name, r)} />
+        <Field key={c.name} label={`${c.name === 'upper' ? 'Upper' : 'Lower'} camera's photos rotated`}>
+          <SelectValue label={`${c.name === 'upper' ? 'Upper' : 'Lower'} camera rotation`} disabled={disabled} value={c.rotate} options={ROTATIONS.map(r => ({ value: r, label: r === 0 ? 'Not rotated' : `${r}° clockwise` }))} onChange={r => setRotate(c.name, r)} />
         </Field>
       ))}
       <Field label="Pods">

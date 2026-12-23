@@ -78,18 +78,18 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('what a model sets, in words', () => {
-  it('counts the cameras and says how they are turned', () => {
+  it('counts the cameras and says how they are rotated', () => {
     expect(camerasText([{ rotate: 0 }, { rotate: 0 }])).toBe('2 cameras')
-    expect(camerasText([{ rotate: 90 }])).toBe('1 camera, turned 90°')
-    expect(camerasText([{ rotate: 0 }, { rotate: 180 }])).toBe('2 cameras, 1 turned')
+    expect(camerasText([{ rotate: 90 }])).toBe('1 camera, rotated 90°')
+    expect(camerasText([{ rotate: 0 }, { rotate: 180 }])).toBe('2 cameras, 1 rotated')
     expect(camerasText([])).toBe('no cameras')
   })
 
   it('lists pods, columns, cameras and, when it is to be set, the tank', () => {
     const studio = UNIT_PROFILES.find(p => p.id === 'studio_2')
     if (!studio) throw new Error('no Studio 2.0')
-    expect(setupText(studio, true)).toBe('16 pods on 2 columns · 1 camera, turned 90° · 15 L tank, 5 cm when full and 22.8 cm when empty')
-    expect(setupText(studio, false)).toBe('16 pods on 2 columns · 1 camera, turned 90°')
+    expect(setupText(studio, true)).toBe('16 pods on 2 columns · 1 camera, rotated 90° · 15 L tank, 5 cm when full and 22.8 cm when empty')
+    expect(setupText(studio, false)).toBe('16 pods on 2 columns · 1 camera, rotated 90°')
     setUnitSystem('us')
     expect(setupText(studio, true)).toContain('4 gal tank, 2 in when full and 9 in when empty')
   })
@@ -101,7 +101,7 @@ describe('Settings › Unit › Gardyn model', () => {
     expect(options()).toEqual(['Home 1.0 / 2.0', 'Home 3.0', 'Home 4.0 · unverified', 'Studio 1.0 · unverified', 'Studio 2.0 (suggested)', 'Other'])
     expect(select().value).toBe('studio_2')
     expect(screen.getByText('Not picked yet. Until it is, the unit runs as a Gardyn Home.')).toBeTruthy()
-    expect(screen.getByTestId('model-sets').textContent).toBe('Sets 16 pods on 2 columns · 1 camera, turned 90° · 15 L tank, 5 cm when full and 22.8 cm when empty.')
+    expect(screen.getByTestId('model-sets').textContent).toBe('Sets 16 pods on 2 columns · 1 camera, rotated 90° · 15 L tank, 5 cm when full and 22.8 cm when empty.')
     expect(screen.getByTestId('model-suggested').textContent).toBe('Suggested because the unit has one camera on the Pi\'s own USB port, with no hub. It can\'t tell a Studio 1.0 from a Studio 2.0, so check which one you have.')
     expect(screen.getByTestId('model-fewer').textContent).toBe('Pods 17–30 will be removed. Any that still hold something have to be emptied first.')
     expect((screen.getByText('Open an issue or a pull request with your unit\'s details') as HTMLAnchorElement).href).toBe(MODEL_REQUEST_URL)
@@ -144,7 +144,7 @@ describe('Settings › Unit › Gardyn model', () => {
     const toggle = screen.getByRole('switch', { name: 'Set the tank to this model\'s capacity and distances' })
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText(/Your tank settings look calibrated by hand: leave this off to keep them\./)).toBeTruthy()
-    expect(screen.getByTestId('model-sets').textContent).toBe('Sets 16 pods on 2 columns · 1 camera, turned 90°.')
+    expect(screen.getByTestId('model-sets').textContent).toBe('Sets 16 pods on 2 columns · 1 camera, rotated 90°.')
     await click('Use this model')
     expect(state.setModel).toEqual([{ model: 'studio_2', tank: false }])
     fireEvent.click(toggle)
@@ -159,7 +159,7 @@ describe('Settings › Unit › Gardyn model', () => {
     pick('other')
     const other = within(screen.getByTestId('model-other'))
     expect(screen.queryByTestId('model-sets')).toBeNull()
-    // One camera turned 90°, 30 pods on three columns, the tank as it is.
+    // One camera rotated 90°, 30 pods on three columns, the tank as it is.
     expect((other.getByLabelText('Upper camera rotation') as HTMLSelectElement).value).toBe('90')
     expect(other.queryByLabelText('Lower camera rotation')).toBeNull()
     fireEvent.click(other.getByRole('tab', { name: 'Two' }))

@@ -50,12 +50,12 @@ Studio 2.0, and Other. A model sets:
 | | Home | Studio | Kept by |
 |---|---|---|---|
 | Cameras | upper and lower | upper | hald |
-| Stills turned | 0° | 90° | hald |
+| Stills rotated | 0° | 90° | hald |
 | Pods | 30 on three columns | 16 on two | core |
 | Tank | 19 L, 5 cm full, 20 cm empty | 15 L, 5 cm full, 22.8 cm empty | core |
 | Pods each camera sees | 1–15, 16–30 | 1–16 | core |
 
-Other opens those as options instead: how many cameras and each one's turn,
+Other opens those as options instead: how many cameras and each one's rotation,
 the pod count and columns, and the tank's capacity and distances. A callout
 under the list links an issue form for a Gardyn that isn't listed.
 
@@ -75,7 +75,7 @@ The model is hald's, like the sensors added from the app (ADR 0018):
   runs, publishes `system`, then answers on `unit/model/result`.
 - `system.unitModel` reports the model chosen, the model suggested with what it
   goes by, and the cameras in effect. `caps.cameras` follows.
-- The model decides which cameras exist and how far each is turned. Every other
+- The model decides which cameras exist and how far each is rotated. Every other
   camera setting stays `hal.toml`'s.
 
 Core owning the model was the alternative. hald would still have had to save

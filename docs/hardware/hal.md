@@ -394,7 +394,7 @@ the hub are named as if it had never been made.
 
 Out of the box hald lists both cameras, and core keeps a `camera_missing` alert up
 for a `lower` that isn't there. On a one-camera unit, pick the model under
-**Settings → Unit → Gardyn model**: a Studio gets its one camera, turned by 90°,
+**Settings → Unit → Gardyn model**: a Studio gets its one camera, rotated by 90°,
 with nothing to edit by hand (see [Unit model](#unit-model)). hald then reports only
 that camera (`caps.cameras`), and the capture loop, the Cameras page, HomeKit and
 Home Assistant all follow it.
@@ -422,7 +422,7 @@ publishes the HomeKit bridge again.
 A unit is set up as one Gardyn model (ADR-0037). hald keeps the model and what it
 means for the hardware, which is the cameras:
 
-| Model (`model`) | Cameras | Stills turned |
+| Model (`model`) | Cameras | Stills rotated |
 |---|---|---|
 | `home_1_2`, `home_3`, `home_4` | `upper` and `lower` | 0° |
 | `studio_1`, `studio_2` | `upper` | 90° |
@@ -436,11 +436,11 @@ what a model means: the pods, the tower's columns and the tank.
 `{requestId, "model": "other", "cameras": [{"name": "upper", "rotate": 90}]}`. hald
 checks it, saves it to `<state_dir>/unit.json`, swaps the cameras without a
 restart, and publishes the new `system` and then `unit/model/result`. Refusals
-change nothing: a model or camera name it doesn't know, a turn that isn't a right
+change nothing: a model or camera name it doesn't know, a rotation that isn't a right
 angle, `cameras` given with a model that brings its own or missing with `other`,
 and a camera that is in the middle of a still (ask again a moment later).
 
-The model decides which cameras there are and how far each is turned. A camera that
+The model decides which cameras there are and how far each is rotated. A camera that
 `hal.toml` also lists keeps its other settings from there (`device`, `resolution`,
 the timeouts); one it doesn't list gets the defaults. With no model picked the
 cameras are `hal.toml`'s, exactly as before, and `hald --check` prints the model in
