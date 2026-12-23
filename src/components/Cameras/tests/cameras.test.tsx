@@ -141,6 +141,34 @@ describe('CamerasPage', () => {
     await vi.waitFor(() => expect(capture.calls).toEqual([{ camera: 'upper' }]))
   })
 
+  it('shows a still taller than it is wide whole, and fills the frame with any other as before', () => {
+    data.set('alerts', [])
+    render(<CamerasPage />)
+    const upper = within(screen.getByTestId('camera-upper'))
+    const still = upper.getByAltText<HTMLImageElement>('upper camera at 2026-11-01T10:00:00Z')
+    const loads = (width: number, height: number) => {
+      Object.defineProperty(still, 'naturalWidth', { value: width, configurable: true })
+      Object.defineProperty(still, 'naturalHeight', { value: height, configurable: true })
+      fireEvent.load(still)
+    }
+    // Before it has loaded, and for the stock 4:3 still, nothing changes.
+    expect(still.className).toContain('object-cover')
+    loads(1280, 960)
+    expect(still.className).toContain('object-cover')
+    expect(still.className).not.toContain('object-contain')
+    // `rotate = 90` gives 960x1280: cropping that to the 4:3 frame would lose nearly half of it.
+    loads(960, 1280)
+    expect(still.className).toContain('object-contain')
+    expect(still.className).not.toContain('object-cover')
+    // Enlarged, it fits the window's height instead of its width.
+    fireEvent.click(upper.getByLabelText('Enlarge'))
+    const large = screen.getAllByAltText<HTMLImageElement>('upper camera at 2026-11-01T10:00:00Z').find(i => i !== still)
+    expect(large?.className).toContain('max-h-[80vh]')
+    expect(large?.className).not.toContain('w-full')
+    // The lower camera, which never loaded an upright still, is left alone.
+    expect(within(screen.getByTestId('camera-lower')).getByAltText('lower camera at 2026-11-01T07:00:00Z').className).toContain('object-cover')
+  })
+
   it('plays a camera\'s timelapse at the chosen speed', async () => {
     const fetch = vi.fn(async () => new Response(new Uint8Array(2000), { headers: { 'content-type': 'image/jpeg' } }))
     vi.stubGlobal('fetch', fetch)
