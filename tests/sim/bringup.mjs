@@ -493,6 +493,41 @@ try {
     return 'added EC at 0x64 → readings + HA entity → removed; hal.toml probe refused'
   })
 
+  await check('a Gardyn model picked in the app sets hald\'s cameras and core\'s pods without a restart', async () => {
+    const still = async name => (await fetch(`http://127.0.0.1:${halHttpPort}/camera/${name}.jpg`)).status
+    const before = await get('/unit')
+    assert(before.model?.selected === null && before.model.suggested === 'home_3', `before: ${JSON.stringify(before.model)}`)
+    assert(JSON.stringify(before.cameras) === '[{"name":"upper","rotate":0}]' && await still('lower') === 404, 'hal.toml lists one camera')
+    // A Home: the camera hal.toml lists, and the lower one the model brings.
+    const home = await post('/unit/model', { model: 'home_3' })
+    assert(home.status === 200, `home → ${home.status} ${JSON.stringify(home.body)}`)
+    assert(await still('lower') === 200, 'no lower camera on a Home')
+    const caps = (await get('/system')).system.caps.cameras
+    assert(JSON.stringify([...caps].sort()) === '["lower","upper"]', `caps ${JSON.stringify(caps)}`)
+    // A Studio: one camera on its side, 16 pods on two columns, its tank.
+    const studio = await post('/unit/model', { model: 'studio_2' })
+    assert(studio.status === 200, `studio → ${studio.status} ${JSON.stringify(studio.body)}`)
+    assert(JSON.stringify(studio.body.cameras) === '[{"name":"upper","rotate":90}]', `cameras ${JSON.stringify(studio.body.cameras)}`)
+    assert(JSON.stringify(studio.body.layout) === '{"pods":16,"columns":2,"cameras":[{"name":"upper","pods":[1,16]}]}', `layout ${JSON.stringify(studio.body.layout)}`)
+    assert(studio.body.tank.capacityL === 15 && studio.body.tank.emptyCm === 22.8, `tank ${JSON.stringify(studio.body.tank)}`)
+    assert(await still('lower') === 404 && await still('upper') === 200, 'a Studio has only the upper camera')
+    assert((await get('/pods')).length === 16, 'pods not resized')
+    // hald keeps it for the next boot.
+    const saved = JSON.parse(readFileSync(join(work, 'hal-state', 'unit.json'), 'utf8'))
+    assert(saved.model === 'studio_2', `unit.json ${JSON.stringify(saved)}`)
+    // A plant in a pod the tower would lose is never dropped: growing back to 30 and planting pod 22, a Studio is refused.
+    const wide = { cameras: [{ name: 'upper', rotate: 0 }], pods: 30, columns: 3, tankCapacityL: 19, waterFullCm: 5, waterEmptyCm: 20 }
+    assert((await post('/unit/model', { model: 'other', other: wide })).status === 200, 'back to 30 pods')
+    const patch = body => fetch(`${api}/pods/22`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    await patch({ plant: 'Mint', status: 'growing' })
+    const refused = await post('/unit/model', { model: 'studio_2' })
+    assert(refused.status === 409 && /pod 22 still holds something/.test(refused.body?.message ?? ''), `refusal → ${refused.status} ${JSON.stringify(refused.body)}`)
+    assert((await get('/unit')).model.selected === 'other' && (await get('/pods')).length === 30, 'a refusal changed something')
+    // As the rest of this run expects it: 30 empty pods, and the one camera hal.toml lists, not rotated.
+    await patch({ plant: null, status: 'empty' })
+    return 'Home → two cameras; Studio → one rotated 90°, 16 pods, 15 L tank, unit.json; a planted pod 22 refuses a smaller tower'
+  })
+
   await check('an armed Autopilot rule drives the light through hald; the kill switch releases it', async () => {
     const rule = {
       name: 'bring-up: light follows pH',
