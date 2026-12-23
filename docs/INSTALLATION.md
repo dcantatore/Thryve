@@ -317,7 +317,7 @@ A new install opens on **Welcome**. Choose **Set up a new garden**, or
 Home 4.0, Studio 1.0, Studio 2.0, or Other. The list opens on the model the
 unit's hardware looks like, marked as suggested. Check it against yours: the
 unit can't tell a Home 3.0 from a 4.0, or a Studio 1.0 from a 2.0. The model
-sets the cameras and how their photos are turned, the pods and the tower's
+sets the cameras and how their photos are rotated, the pods and the tower's
 columns, and the tank's capacity and distances, so a Studio starts with 16 pods
 and one camera. Other lets you enter those yourself. It can be changed later
 under **Settings → Unit → Gardyn model**

@@ -15,7 +15,7 @@ test('Settings sets the unit up as a Studio, and Grow and Cameras follow', async
   expect((await (await page.request.get('/api/unit')).json()).layout.pods).toBe(30)
 
   await model.selectOption('studio_2')
-  await expect(page.getByTestId('model-sets')).toContainText('16 pods on 2 columns · 1 camera, turned 90°')
+  await expect(page.getByTestId('model-sets')).toContainText('16 pods on 2 columns · 1 camera, rotated 90°')
   await expect(page.getByTestId('model-fewer')).toContainText('Pods 17–30 will be removed')
   await page.getByRole('button', { name: 'Use this model' }).click()
   await expect(page.getByText('This unit is set up as a Studio 2.0.')).toBeVisible()
