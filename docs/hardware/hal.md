@@ -407,7 +407,10 @@ rotate = 90        # 0, 90, 180 or 270, clockwise (fswebcam --rotate)
 firmware turns its photos by 90°. Only the saved still is turned. The raw frame
 that hald inspects is not. Restart `hald` and core after changing the list: HomeKit
 builds its accessories once, when core starts. If the Home app still lists a camera
-you removed, switch HomeKit off and on in Settings.
+you removed, switch HomeKit off and on in Settings. A `camera_missing` alert that
+was up for the camera you removed clears when hald reports the new list to a running
+core, with periodic capture on or off. If core was restarted too, it clears with the
+first good still.
 
 ## State file
 

@@ -259,6 +259,62 @@ describe('CaptureService', () => {
     expect(detail()).toBeUndefined()
   })
 
+  it('clears the alert for a camera hald stops reporting with periodic capture off, when hald says so or at the next still', async () => {
+    for (const told of [true, false]) {
+      let has: Array<'upper' | 'lower'> = ['upper', 'lower']
+      const { svc, detail, reports } = unit(() => has, c => (c === 'lower' ? new Error('not present') : frame()))
+      // On demand only: `start` is never called, so no timer comes round to notice.
+      await expect(svc.capture('lower')).rejects.toThrow('not present')
+      expect(detail()).toBe('lower camera failed: not present')
+      // The unit is set up as a one-camera unit.
+      has = ['upper']
+      if (told) {
+        reports()
+        expect(detail()).toBeUndefined()
+      }
+      await svc.capture('upper')
+      expect(detail()).toBeUndefined()
+    }
+  })
+
+  it('keeps the failure of a camera hald still reports, and leaves the alert alone when a report changes nothing', async () => {
+    let has: Array<'upper' | 'lower'> = ['upper', 'lower']
+    const { store, svc, detail, reports } = unit(() => has, () => new Error('torn'))
+    await svc.captureAll()
+    expect(detail()).toBe('upper camera failed: torn; lower camera failed: torn')
+    const raise = vi.spyOn(store.alerts, 'raise')
+    const clear = vi.spyOn(store.alerts, 'clear')
+    // hald reports again with both cameras, as it does whenever it restarts.
+    reports()
+    expect(detail()).toBe('upper camera failed: torn; lower camera failed: torn')
+    has = ['upper']
+    reports()
+    expect(detail()).toBe('upper camera failed: torn')
+    expect(raise).toHaveBeenCalledTimes(1)
+    reports()
+    expect(raise).toHaveBeenCalledTimes(1)
+    expect(clear).not.toHaveBeenCalled()
+    // With nothing failing, a report doesn't clear an alert hald itself may have raised.
+    const quiet = unit(() => ['upper'])
+    quiet.store.alerts.raise('camera_missing', 'upper camera: not present', '2026-12-02T10:00:00.000Z')
+    quiet.reports()
+    expect(quiet.detail()).toBe('upper camera: not present')
+  })
+
+  it('raises nothing for a still that fails just after hald stopped reporting its camera', async () => {
+    let has: Array<'upper' | 'lower'> = ['upper', 'lower']
+    const u = unit(() => has, () => {
+      // hald restarts as a one-camera unit while the still is being taken.
+      has = ['upper']
+      u.reports()
+      return new Error('connection reset')
+    })
+    const raise = vi.spyOn(u.store.alerts, 'raise')
+    await expect(u.svc.capture('lower')).rejects.toThrow('connection reset')
+    expect(raise).not.toHaveBeenCalled()
+    expect(u.detail()).toBeUndefined()
+  })
+
   it('refuses a pod-ID still of a camera the unit lacks before hald is asked, and takes its own camera\'s', async () => {
     const { hal, svc, detail } = unit(() => ['upper'])
     const full = vi.fn(async () => frame(8192))
