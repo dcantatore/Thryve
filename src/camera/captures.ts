@@ -45,6 +45,8 @@ export interface CaptureServiceOptions {
   analysis?: { enqueue(c: Capture, bytes: Uint8Array): void, removeArtifacts(captureId: string): Promise<void> }
   /** Every still once it is stored, scheduled or on demand. */
   onStored?: (c: Capture) => void
+  /** How long `start` waits for hald to say which cameras the unit has before going by both. */
+  systemWaitMs?: number
 }
 
 /** SOI at the start and EOI at the end: the whole file arrived. */
@@ -101,6 +103,8 @@ export class CaptureService {
   private intervalMin = 0
   /** At most one pending retry per camera. */
   private readonly retries = new Map<Cam, ReturnType<typeof setTimeout>>()
+  /** Ends the wait for hald's first report that `start` began, if it is still on. */
+  private waiting: (() => void) | null = null
   private readonly podIds = new Map<Cam, PodIdStill>()
 
   constructor(private readonly o: CaptureServiceOptions) {
@@ -239,18 +243,46 @@ export class CaptureService {
     if (intervalMin <= 0) return
     this.intervalMin = intervalMin
     this.timer = setInterval(() => void this.captureAll(), intervalMin * 60_000)
-    const due = this.now().getTime() - intervalMin * 60_000
-    // A camera the unit lacks has no still to go by, and would look due for good.
-    const stale = this.cameras().some((cam) => {
-      const [last] = this.o.store.captures.list(cam, 1)
-      return !last || Date.parse(last.ts) <= due
+    this.onceCamerasKnown(() => {
+      const due = this.now().getTime() - intervalMin * 60_000
+      // A camera the unit lacks has no still to go by, and would look due for good.
+      const stale = this.cameras().some((cam) => {
+        const [last] = this.o.store.captures.list(cam, 1)
+        return !last || Date.parse(last.ts) <= due
+      })
+      if (stale) void this.captureAll()
     })
-    if (stale) void this.captureAll()
+  }
+
+  /**
+   * Runs `then` once hald has said which cameras the unit has: at once when it
+   * already has, else on its first report. Core can start before hald's
+   * retained `system` message arrives, and going by both cameras until then
+   * would take a one-camera unit's missing camera for overdue. A hald that
+   * hasn't reported within `systemWaitMs` isn't waited for: `then` runs on
+   * both cameras, as it would have.
+   */
+  private onceCamerasKnown(then: () => void): void {
+    if (this.o.hal.snapshot().system) return then()
+    const done = () => {
+      this.waiting?.()
+      then()
+    }
+    const timer = setTimeout(done, this.o.systemWaitMs ?? 10_000)
+    const unsubscribe = this.o.hal.subscribe((e) => {
+      if (e.type === 'system') done()
+    })
+    this.waiting = () => {
+      clearTimeout(timer)
+      unsubscribe()
+      this.waiting = null
+    }
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.waiting?.()
     for (const cam of [...this.retries.keys()]) this.cancelRetry(cam)
   }
 
