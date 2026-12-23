@@ -83,6 +83,7 @@ prints every key with its default; the important ones:
 | `[[camera]]` | `name`, `device`, `fallback`, `resolution`, `palette`, `skip_frames` | upper `/dev/thryve/camera-upper` (fallback `/dev/video0`), lower `/dev/thryve/camera-lower` (fallback `/dev/video2`), 1280x960, MJPEG, 15 | See [Camera names](#camera-names) |
 | `[[camera]]` | `capture_attempts`, `capture_retry_ms`, `capture_timeout_s`, `inspect_frames` | 3, 1000, 15, true | See [Stills](#stills) |
 | `[[camera]]` | `full_resolution`, `full_capture_timeout_s` | 2592x1944, 60 | See [Pod-ID stills](#pod-id-stills) |
+| `[[camera]]` | `rotate` | 0 | Degrees to turn every saved still clockwise: 0, 90, 180 or 270, or `--check` fails. 90 on a Studio. See [Camera names](#camera-names) |
 
 ### Device list
 
