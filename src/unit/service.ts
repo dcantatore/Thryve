@@ -114,6 +114,8 @@ export async function setUnitModel(ctx: Context, input: z.infer<typeof SetUnitMo
     throw new TRPCError({ code: 'CONFLICT', message: `${name} has ${target.pods} pods, and ${podList(held)} still hold${held.length === 1 ? 's' : ''} something. Empty ${held.length === 1 ? 'it' : 'them'} on the Grow page first.` })
   }
 
+  // Read before hald is asked: its answer arrives after the new `system`, which core's layout may already have followed.
+  const before = storeLayout(store)
   const camerasBefore = ctx.hal.snapshot().system?.caps.cameras ?? []
   let verdict
   try {
@@ -124,7 +126,6 @@ export async function setUnitModel(ctx: Context, input: z.infer<typeof SetUnitMo
   }
   if (!verdict.ok) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: verdict.detail })
 
-  const before = storeLayout(store)
   const ts = (ctx.now?.() ?? new Date()).toISOString()
   store.pods.resize(target.pods, ts)
   const cameras = camerasNow(ctx.hal.snapshot().system) ?? target.cameras.map(c => c.name)

@@ -109,7 +109,7 @@ describe('SimHal sensor inventory (mirror of hald devices/set)', () => {
 describe('SimHal unit model (mirror of hald\'s unit/model/set)', () => {
   it('starts with no model chosen, a Home 3.0 suggested and both cameras', () => {
     const h = sim()
-    expect(h.snapshot().system?.unitModel).toEqual({ selected: null, suggested: 'home_3', suggestedWhy: 'the simulator', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] })
+    expect(h.snapshot().system?.unitModel).toEqual({ selected: null, suggested: 'home_3', suggestedWhy: 'simulated hardware', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] })
     expect(h.snapshot().system?.caps.cameras).toEqual(['upper', 'lower'])
   })
 

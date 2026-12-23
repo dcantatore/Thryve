@@ -29,7 +29,7 @@ describe('unit router', () => {
   it('before a model is picked: nothing chosen, hald\'s suggestion, and a Home\'s layout', async () => {
     const { c } = setup()
     const u = await c.unit.get()
-    expect(u.model).toEqual({ selected: null, suggested: 'home_3', suggestedWhy: 'the simulator' })
+    expect(u.model).toEqual({ selected: null, suggested: 'home_3', suggestedWhy: 'simulated hardware' })
     expect(u.cameras).toEqual([{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }])
     expect(u.layout).toEqual({ pods: 30, columns: 3, cameras: [{ name: 'upper', pods: [1, 15] }, { name: 'lower', pods: [16, 30] }] })
     expect(u.tank).toEqual({ capacityL: 19, fullCm: 5, emptyCm: 20 })
@@ -147,6 +147,18 @@ describe('unit router', () => {
     await c.unit.setModel({ model: 'studio_2' })
     expect(store.settings.get().podRegions).toBeNull()
     expect(mutations()).toContain('regions')
+  })
+
+  it('drops the pod boxes, and says so, when only the cameras change', async () => {
+    const { c, store, mutations } = setup()
+    await c.unit.setModel({ model: 'home_3' })
+    store.settings.update({ podRegions: { upper: { 3: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } } } })
+    const before = mutations().length
+    // The same 30 pods on three columns, now seen by one camera: it sees all of them, so its boxes no longer fit.
+    await c.unit.setModel({ model: 'other', other: { cameras: [{ name: 'upper', rotate: 0 }], pods: 30, columns: 3, tankCapacityL: 19, waterFullCm: 5, waterEmptyCm: 20 } })
+    expect(store.settings.get().podRegions).toBeNull()
+    expect(store.settings.get().unitLayout).toEqual({ columns: 3, cameras: ['upper'] })
+    expect(mutations().slice(before)).toContain('regions')
   })
 
   it('other takes its cameras, pods, columns and tank as entered', async () => {
