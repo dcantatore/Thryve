@@ -13,6 +13,7 @@ import { daysSinceSowing } from '../scheduler/pumpPlan'
 import type { Context } from '../server/context'
 import type { PodLabel } from '../store/types'
 import { jpegSize } from '../vision/jpegSize'
+import { storeViews } from '../unit/layout'
 import { CAMERAS, cropPixels, podRegions, type Camera, type PodRegions } from '../vision/regions'
 import type { StreamedTarEntry, TarEntry } from './tar'
 
@@ -92,7 +93,8 @@ export interface LabelRow extends PodLabel {
 /** Every camera's pod boxes as fractions of the frame: the owner's calibration where there is one, the measured defaults elsewhere. */
 function regionsOf(ctx: Context): Record<Camera, PodRegions> {
   const calibration = ctx.store.settings.get().podRegions
-  return Object.fromEntries(CAMERAS.map(c => [c, podRegions(c, calibration)])) as Record<Camera, PodRegions>
+  const views = storeViews(ctx.store)
+  return Object.fromEntries(CAMERAS.map(c => [c, podRegions(c, calibration, views)])) as Record<Camera, PodRegions>
 }
 
 /** Labels in the window, each with its pod's crop. Reads only the header of each labelled still. */
@@ -198,7 +200,7 @@ Exported from a thryve unit (ADR-0019). Every file covers the window in
 | \`labels.jsonl\` | One labelled pod per line: \`captureId\`, \`ts\`, \`camera\`, \`slot\`, \`label\` (see below), \`labelledAt\`, \`plant\` and \`plantedAt\` (the pod's plant and sowing date when it was labelled, or null), \`daysSinceSowing\` (whole days from \`plantedAt\` to \`ts\`, or null), \`source\`, \`suggested\`, \`suggestedBy\` and \`suggestedConfidence\` (how the label was saved, see below), \`image\` (path in this archive, or null), \`width\` and \`height\` of the still, \`region\` (the pod's crop in the still's pixels: \`x\`, \`y\`, \`w\`, \`h\`; null without the still), \`box\` (the same box as fractions of the frame) |
 | \`regions.json\` | Every pod's box per camera as fractions of the frame, \`{"upper": {"1": {"x", "y", "w", "h"}, …}, "lower": {…}}\`: the boxes the analysers score on |
 | \`telemetry.jsonl\` | One reading per line, thinned to one per 15 minutes past 90 days: \`ts\`, \`sensor\`, \`value\` (canonical units, see the HAL contract) |
-| \`pods.json\` | The 30 pods: plant, planted date, status, notes |
+| \`pods.json\` | The pods (a Home's 30, a Studio's 16): plant, planted date, status, notes |
 | \`grow_cycles.json\` | Grow cycles with start/end and stage |
 | \`pod_codes.json\` | The yCube dot codes the owner confirmed: \`code\`, \`plant\`, \`confirmedAt\`, whenever they were confirmed |
 | \`suggestion_dismissals.json\` | Pods whose suggestion the grower dismissed on a photo, because the pod can't be seen there or its box isn't on a pod: \`captureId\`, \`ts\` (the photo's time), \`slot\`, \`dismissedAt\`. Not labels: nothing in \`labels.jsonl\` comes from them |
@@ -223,7 +225,9 @@ labels accepted from its own suggestions can learn its mistakes back, so
 drop or down-weight those when training it, and weight corrected labels
 up.
 
-Pods 1–15 are seen by the upper camera, 16–30 by the lower. A pod's crop is
+On a Gardyn Home pods 1–15 are seen by the upper camera and 16–30 by the
+lower; a Studio's one camera sees all 16. \`regions.json\` lists the pods
+each camera sees on this unit. A pod's crop is
 \`image[region.y : region.y + region.h, region.x : region.x + region.w]\`,
 the same pixels the analysers score; for a still of another size, scale
 \`box\` by its width and height and round outwards. Results from an

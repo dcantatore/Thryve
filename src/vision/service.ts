@@ -9,6 +9,7 @@ import type { EventBus } from '../lib/eventBus'
 import type { AnalysisRow, Capture, FrameCheck, Store } from '../store/types'
 import { deviceAnalyzers, info, type AnalyzerInfo } from './analyzer'
 import { DAMAGED, inlineExecutor, type Executor, type JobOutput } from './execute'
+import { storeViews } from '../unit/layout'
 import { cameraSlots, podRegions } from './regions'
 
 export interface AnalysisServiceOptions {
@@ -180,14 +181,15 @@ export class AnalysisService {
     try {
       const settings = this.o.store.settings.get()
       const opts = { artifacts: settings.analysisArtifacts }
-      const regions = podRegions(capture.camera, settings.podRegions)
+      const views = storeViews(this.o.store)
+      const regions = podRegions(capture.camera, settings.podRegions, views)
       const out = await this.executor({ bytes, camera: capture.camera, regions, analyzers, opts })
       if (out === DAMAGED) {
         await this.forget(capture)
         this.mark(capture.id, 'damaged')
       }
       else if (out) {
-        const slots = cameraSlots(capture.camera).filter(slot => !regions[slot])
+        const slots = cameraSlots(capture.camera, views).filter(slot => !regions[slot])
         const omitted = slots.length ? { captureId: capture.id, slots, runs: out.map(({ analyzer, version }) => ({ analyzer, version })) } : undefined
         this.o.store.analyses.add(await this.toRows(capture, out), omitted)
         this.mark(capture.id, out.some(o => o.dark) ? 'dark' : out.some(o => o.results.length) ? 'scored' : 'no-result')

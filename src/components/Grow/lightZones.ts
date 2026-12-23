@@ -22,9 +22,12 @@ export const ZONE_WHERE: Record<TowerModel, Record<LightZone, string>> = {
   studio: { high: 'Center-most cluster of pods', medium: 'Pods encircling the center', low: 'Lower left and upper right pods' },
 }
 
-/** A Home has three columns of 10, a Studio two of 8 (towerShape). */
-export function towerModel(podCount: number): TowerModel {
-  return towerShape(podCount).columns === 3 ? 'home' : 'studio'
+/**
+ * A Home has three columns of 10, a Studio two of 8 (towerShape). A tower set
+ * up with its own `columns` goes by the diagram of the model it is nearer to.
+ */
+export function towerModel(podCount: number, columns?: number): TowerModel {
+  return towerShape(podCount, columns).columns >= 3 ? 'home' : 'studio'
 }
 
 /**
@@ -44,16 +47,16 @@ function zoneAt(model: TowerModel, place: Pick<PodPlace, 'column' | 'row'>): Lig
 }
 
 /** The light zone of pod `slot` on a tower of `podCount` pods. */
-export function podZone(podCount: number, slot: number): LightZone | null {
-  const place = podPlaces(podCount)[slot - 1]
-  return place ? zoneAt(towerModel(podCount), place) : null
+export function podZone(podCount: number, slot: number, columns?: number): LightZone | null {
+  const place = podPlaces(podCount, columns)[slot - 1]
+  return place ? zoneAt(towerModel(podCount, columns), place) : null
 }
 
 /** Every pod's zone by slot. */
-export function podZones(podCount: number): Map<number, LightZone> {
-  const model = towerModel(podCount)
+export function podZones(podCount: number, columns?: number): Map<number, LightZone> {
+  const model = towerModel(podCount, columns)
   const zones = new Map<number, LightZone>()
-  for (const p of podPlaces(podCount)) {
+  for (const p of podPlaces(podCount, columns)) {
     const z = zoneAt(model, p)
     if (z) zones.set(p.slot, z)
   }
@@ -137,13 +140,13 @@ export interface Placement {
 }
 
 /** How well pod `slot` suits `plant`, and which of `among` would suit it; null for an unlisted plant or a pod off the grid. */
-export function placement(podCount: number, slot: number, plant: string | null | undefined, among: number[] = []): Placement | null {
+export function placement(podCount: number, slot: number, plant: string | null | undefined, among: number[] = [], columns?: number): Placement | null {
   const want = plantLight(plant)
-  const places = podPlaces(podCount)
+  const places = podPlaces(podCount, columns)
   const place = places[slot - 1]
   if (!want || !place) return null
-  const model = towerModel(podCount)
-  const { rows } = towerShape(podCount)
+  const model = towerModel(podCount, columns)
+  const { rows } = towerShape(podCount, columns)
   const pod = zoneAt(model, place)
   if (!pod) return null
   const prefer = want.placement?.prefer
@@ -174,10 +177,10 @@ export function placementAdvice(p: Placement): string {
 export interface PodLight { zone: LightZone, advice?: string }
 
 /** Pod `slot`'s zone on a tower of `pods`, with advice when `plant` (its own by default) suits another zone; empty pods are offered instead. */
-export function podLight(pods: { slot: number, status: string, plant?: string | null }[], slot: number, plant = pods.find(p => p.slot === slot)?.plant): PodLight | null {
-  const zone = podZone(pods.length, slot)
+export function podLight(pods: { slot: number, status: string, plant?: string | null }[], slot: number, plant = pods.find(p => p.slot === slot)?.plant, columns?: number): PodLight | null {
+  const zone = podZone(pods.length, slot, columns)
   if (!zone) return null
   const free = pods.filter(p => p.status === 'empty').map(p => p.slot)
-  const fit = placement(pods.length, slot, plant, free)
+  const fit = placement(pods.length, slot, plant, free, columns)
   return { zone, advice: fit && !fit.fits ? placementAdvice(fit) : undefined }
 }

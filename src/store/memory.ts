@@ -4,7 +4,7 @@ import type { NotificationChannel, NotificationRule, NotificationRun } from '../
 import type { ActivityToken, FeedItem, IosDevice } from '../notify/ios/types'
 import type { AutomationRule } from '../autopilot/types'
 import type { AgreementReading, FrameCheck, LatestAnalysisQuery, LightReceipt, OmittedAnalysisSlots, PumpAttempt } from './types'
-import { DEFAULT_SETTINGS, MAX_CORE_STARTS, MAX_LIGHT_RECEIPTS, POD_LABELS, profileKey, type CoreStart, type PlantEvent, type PlantLife } from './types'
+import { DEFAULT_SETTINGS, MAX_CORE_STARTS, MAX_LIGHT_RECEIPTS, POD_LABELS, podHolds, PodsInUse, profileKey, type CoreStart, type PlantEvent, type PlantLife } from './types'
 import { applyPodChanges } from '../grow/plantJournal'
 
 /** In-memory Store for tests and the browser demo. Same semantics as SqliteStore. */
@@ -219,6 +219,15 @@ export class MemoryStore implements Store {
       })
       for (const row of rows) this.podRows.set(row.slot, row)
       return rows
+    },
+    resize: (count, ts) => {
+      const held = this.pods.list().filter(p => p.slot > count && podHolds(p)).map(p => p.slot)
+      if (held.length) throw new PodsInUse(held)
+      for (const slot of [...this.podRows.keys()]) if (slot > count) this.podRows.delete(slot)
+      for (let slot = 1; slot <= count; slot++) {
+        if (!this.podRows.has(slot)) this.podRows.set(slot, { slot, plant: null, plantedAt: null, status: 'empty', notes: '', updatedAt: ts, statusSince: ts, lastHarvestAt: null })
+      }
+      return this.pods.list()
     },
   }
 

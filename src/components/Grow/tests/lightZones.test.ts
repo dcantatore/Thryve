@@ -41,6 +41,16 @@ describe('light zones', () => {
     }
   })
 
+  it('a tower set up with its own columns goes by the diagram for that many', () => {
+    // 20 pods would be a Home by count; on two columns it is read as a Studio's.
+    expect([towerModel(20), towerModel(20, 2), towerModel(12), towerModel(12, 3)]).toEqual(['home', 'studio', 'studio', 'home'])
+    expect(podZone(20, 1, 2)).toBe(podZone(16, 1))
+    expect(podZones(12, 3).get(2)).toBe(podZone(30, 2))
+    // Rows past the diagram have no zone rather than a guessed one.
+    expect(podZone(20, 19, 2)).toBeNull()
+    expect(podLight([{ slot: 1, status: 'empty' }, { slot: 2, status: 'empty' }], 1, null, 2)?.zone).toBe(podZone(2, 1, 2))
+  })
+
   it('has no zone for a slot off the tower', () => {
     expect(podZone(30, 31)).toBeNull()
     expect(podZone(30, 0)).toBeNull()

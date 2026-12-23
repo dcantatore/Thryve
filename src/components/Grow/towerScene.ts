@@ -106,11 +106,11 @@ export interface TowerState {
 /** The size each stage's model is built at, on plantScale's 0–1; a measured plant scales a little either side of it. */
 const STAGE_SCALE: Record<Exclude<PlantForm, 'none'>, number> = { sprout: 0.25, young: 0.45, bush: 0.75, full: 0.95 }
 
-/** Builds the tower for `podCount` slots. Every pickable mesh carries `userData.slot`. */
-export function createTower(THREE: Three, podCount: number, palette: TowerPalette = DARK_PALETTE) {
-  const shape = towerShape(podCount)
-  const places = podPlaces(podCount)
-  const zoneOf = podZones(podCount)
+/** Builds the tower for `podCount` slots, on `columns` when it isn't a Home's or a Studio's. Every pickable mesh carries `userData.slot`. */
+export function createTower(THREE: Three, podCount: number, palette: TowerPalette = DARK_PALETTE, columns?: number) {
+  const shape = towerShape(podCount, columns)
+  const places = podPlaces(podCount, columns)
+  const zoneOf = podZones(podCount, columns)
   const root = new THREE.Group()
   root.name = 'tower'
   const geometries: T.BufferGeometry[] = []

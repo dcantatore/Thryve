@@ -15,7 +15,7 @@ import { qualityCounts, trustedShareOf } from './memory'
 import { SqliteTelemetryReader } from './sqliteTelemetry'
 import type { AgreementReading, LatestAnalysisQuery, OmittedAnalysisSlots } from './types'
 import type { AlertQuery, AlertRow, Automation, AutomationRun, AnalysisPoint, AnalysisRow, AnalyzerStats, BackupRecord, Capture, CustomPlant, DeviceSettings, FlashSample, GrowCycle, GrowProtocolState, GrowStage, LightSpec, PlanRow, PlantProfile, Pod, PodCodePair, PodCodeRead, PodLabel, PodLabelCursor, PodLabelInput, PodLabelSource, PodLabelValue, PumpSpec, SavedCycle, SavedSchedule, Schedule, ScheduleRun, Store, SuggestionDismissal, TankAction, TankActionKind, TelemetryPoint, QualityCounts, QualitySample, PumpRun } from './types'
-import { DEFAULT_SETTINGS, MAX_CORE_STARTS, MAX_LIGHT_RECEIPTS, POD_LABELS, profileKey } from './types'
+import { DEFAULT_SETTINGS, MAX_CORE_STARTS, MAX_LIGHT_RECEIPTS, POD_LABELS, podHolds, PodsInUse, profileKey } from './types'
 
 export interface SqliteStoreOptions {
   /** File path or ':memory:'. */
@@ -106,6 +106,8 @@ export class SqliteStore implements Store {
   private seed(podCount: number) {
     const now = new Date().toISOString()
     this.db.insert(t.deviceSettings).values({ id: 1, ...DEFAULT_SETTINGS, updatedAt: now }).onConflictDoNothing().run()
+    // Only a card with no pods yet: a tower set up with fewer (a Studio's 16) must not grow back at the next start.
+    if (this.db.select({ n: count() }).from(t.pods).get()?.n) return
     for (let slot = 1; slot <= podCount; slot++) {
       this.db.insert(t.pods).values({ slot, status: 'empty', notes: '', updatedAt: now, statusSince: now }).onConflictDoNothing().run()
     }
@@ -120,13 +122,14 @@ export class SqliteStore implements Store {
         delete settings.id
         this.cachedSettings = settings
       }
-      // Keep the cache private, including the three JSON-valued fields.
+      // Keep the cache private, including the JSON-valued fields.
       const settings = this.cachedSettings
       return {
         ...settings,
         libraryLightsOff: settings.libraryLightsOff && [...settings.libraryLightsOff],
         autoLightsOff: settings.autoLightsOff && [...settings.autoLightsOff],
         podRegions: settings.podRegions && structuredClone(settings.podRegions),
+        unitLayout: settings.unitLayout && structuredClone(settings.unitLayout),
       }
     },
     update: (patch: Partial<Omit<DeviceSettings, 'updatedAt'>>): DeviceSettings => {
@@ -248,6 +251,15 @@ export class SqliteStore implements Store {
       })
       for (const { slot, ...row } of rows) this.db.update(t.pods).set(row).where(eq(t.pods.slot, slot)).run()
       return rows
+    })(),
+    resize: (count, ts) => this.sqlite.transaction(() => {
+      const held = this.pods.list().filter(p => p.slot > count && podHolds(p)).map(p => p.slot)
+      if (held.length) throw new PodsInUse(held)
+      this.db.delete(t.pods).where(gt(t.pods.slot, count)).run()
+      for (let slot = 1; slot <= count; slot++) {
+        this.db.insert(t.pods).values({ slot, status: 'empty', notes: '', updatedAt: ts, statusSince: ts }).onConflictDoNothing().run()
+      }
+      return this.pods.list()
     })(),
   }
 

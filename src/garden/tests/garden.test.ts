@@ -1,4 +1,6 @@
 import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -92,13 +94,15 @@ it('migrates legacy plants without guessing past occupancy, and persists events 
   cpSync(defaultMigrationsFolder(), legacy, { recursive: true })
   const journalFile = join(legacy, 'meta/_journal.json')
   const journal = JSON.parse(readFileSync(journalFile, 'utf8'))
-  journal.entries = journal.entries.filter((e: { tag: string }) => !e.tag.startsWith('0031_'))
+  journal.entries = journal.entries.filter((e: { tag: string }) => e.tag < '0031_')
   writeFileSync(journalFile, JSON.stringify(journal))
   const file = join(base, 'garden.db')
-  const old = sqlite(file, legacy)
-  old.close()
-  gardens.pop()
+  // The card as a core from before the garden journal left it: migrated that far, with its settings row and 30 pods.
   const db = new Database(file)
+  migrate(drizzle(db), { migrationsFolder: legacy })
+  db.prepare('INSERT INTO device_settings (id, updatedAt) VALUES (1, ?)').run(at(0))
+  const seed = db.prepare('INSERT INTO pods (slot, status, notes, updatedAt, statusSince) VALUES (?, \'empty\', \'\', ?, ?)')
+  for (let slot = 1; slot <= 30; slot++) seed.run(slot, at(0), at(0))
   db.prepare('UPDATE pods SET plant = ?, plantedAt = ?, status = ?, notes = ? WHERE slot = 24').run('Rosemary', '2026-11-16', 'seeded', 'Started from a yCube')
   db.prepare('UPDATE pods SET plant = ? WHERE slot = 2').run('A draft plant')
   db.close()

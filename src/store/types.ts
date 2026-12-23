@@ -62,6 +62,12 @@ export interface DeviceSettings {
   pumpSoftStart: boolean
   /** The soft start's length, 100–10000 ms. */
   pumpSoftStartMs: number
+  /**
+   * The tower as the owner set it up when they picked the unit's model (ADR-0032): its columns, and
+   * the cameras the pods are shared between. Null until they pick one, which keeps a Home's layout.
+   * Changed only through `unit.setModel`; the pod count is the pods themselves.
+   */
+  unitLayout: UnitLayoutSetting | null
   /** HomeKit bridge (ADR 0023); off until turned on in Settings. Changed only through `homekit.setEnabled`. */
   homekitEnabled: boolean
   /** False until the owner picks Welcome → Set up a new garden, or restores a backup. */
@@ -72,6 +78,11 @@ export interface DeviceSettings {
   notifyQuietStart: string | null
   notifyQuietEnd: string | null
   updatedAt: string
+}
+
+export interface UnitLayoutSetting {
+  columns: number
+  cameras: Array<'upper' | 'lower'>
 }
 
 export interface LightSetpoint {
@@ -205,6 +216,19 @@ export interface Pod {
   statusSince: string | null
   /** The last time the pod was cut (ADR-0022). */
   lastHarvestAt: string | null
+}
+
+/** Whether a pod has anything to lose: a plant, a status other than empty, or a note. */
+export function podHolds(p: Pick<Pod, 'plant' | 'status' | 'notes'>): boolean {
+  return p.status !== 'empty' || !!p.plant || p.notes.trim() !== ''
+}
+
+/** A tower can't be made smaller while the pods it would lose hold something. */
+export class PodsInUse extends Error {
+  readonly name = 'PodsInUse'
+  constructor(readonly slots: number[]) {
+    super(`pod${slots.length === 1 ? '' : 's'} ${slots.join(', ')} still hold${slots.length === 1 ? 's' : ''} something`)
+  }
 }
 
 export type PodPatch = Partial<Omit<Pod, 'slot' | 'updatedAt' | 'statusSince'>>
@@ -493,6 +517,11 @@ export interface Store {
     /** A changed status also moves `statusSince` to `ts`. */
     update(slot: number, patch: PodPatch, ts: string): Pod
     apply(changes: PodChange[], ts: string): Pod[]
+    /**
+     * Make the tower hold `count` pods: slots it gains start empty, slots past `count` go.
+     * Throws `PodsInUse`, changing nothing, while a slot that would go holds something.
+     */
+    resize(count: number, ts: string): Pod[]
   }
   plantJournal: {
     active(): PlantLife[]
@@ -760,6 +789,7 @@ export const DEFAULT_SETTINGS: Omit<DeviceSettings, 'updatedAt'> = {
   pumpPower: 30,
   pumpSoftStart: true,
   pumpSoftStartMs: 1500,
+  unitLayout: null,
   homekitEnabled: false,
   setupComplete: false,
   notificationsEnabled: true,

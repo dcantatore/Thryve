@@ -453,6 +453,44 @@ describe('vision router (ADR-0019)', () => {
   })
 })
 
+describe('analysis on a unit set up as a Studio', () => {
+  async function studio() {
+    const sink = new MemorySink()
+    const core = createCore({ hal: new SimHal({ tickMs: 0 }), store: new MemoryStore(), version: 'test', sink })
+    const c = createCallerFactory(appRouter)(core.ctx)
+    await c.unit.setModel({ model: 'studio_2' })
+    return { ctx: core.ctx, sink, c }
+  }
+
+  it('lists one camera\'s 16 boxes, and lets the owner place the sixteenth', async () => {
+    const { c } = await studio()
+    const rows = await c.vision.regions()
+    expect(rows.map(r => [r.camera, r.calibrated, r.regions.length, r.removed])).toEqual([['upper', false, 16, []]])
+    const saved = await c.vision.setRegions({ camera: 'upper', regions: [{ slot: 16, x: 0.6, y: 0.8, w: 0.2, h: 0.1 }], removed: [3] })
+    expect(saved.regions.find(r => r.slot === 16)).toMatchObject({ x: 0.6, y: 0.8, w: 0.2, h: 0.1, moved: true })
+    expect([saved.regions.length, saved.removed]).toEqual([15, [3]])
+    // Every box at once, as the editor sends them.
+    const all = (await c.vision.regions())[0]?.regions.map(({ slot, x, y, w, h }) => ({ slot, x, y, w, h })) ?? []
+    expect((await c.vision.setRegions({ camera: 'upper', regions: all })).regions).toHaveLength(16)
+    await expect(c.vision.setRegions({ camera: 'upper', regions: [{ slot: 17, x: 0, y: 0, w: 0.1, h: 0.1 }] })).rejects.toThrow(/pod 17 is not on the upper camera/)
+    await expect(c.vision.setRegions({ camera: 'lower', regions: [{ slot: 16, x: 0, y: 0, w: 0.1, h: 0.1 }] })).rejects.toThrow(/pod 16 is not on the lower camera/)
+  })
+
+  it('scores all 16 pods on the one camera\'s photo, and takes a label for pod 16 there', async () => {
+    const { ctx, sink, c } = await studio()
+    const shot = { id: 'upper-0', camera: 'upper' as const, ts: '2026-01-01T00:00:00Z', path: 'upper-0.jpg', bytes: 1 }
+    const bytes = jpeg(120, 100, true)
+    ctx.store.captures.add(shot)
+    await sink.put(shot.path, bytes)
+    ctx.analysis.enqueue(shot, bytes)
+    await ctx.analysis.idle()
+    const slots = new Set(ctx.store.analyses.forCapture(shot.id).filter(r => r.metric === 'green_fraction').map(r => r.slot))
+    expect([...slots].sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1))
+    expect((await c.vision.frameQuality({ captureId: shot.id })).missingBoxes).toEqual([])
+    expect(await c.vision.setLabel({ captureId: shot.id, slot: 16, label: 'empty' })).toMatchObject({ slot: 16, label: 'empty' })
+  })
+})
+
 describe('pod codes (#224)', () => {
   function codesCore(reader: CodeReader | null) {
     const events: string[] = []

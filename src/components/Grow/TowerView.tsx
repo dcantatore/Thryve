@@ -203,8 +203,10 @@ export function PodCallout({ pod, at: collar, width, height, reserve = 0, pinned
  * by how much light they get, for placing plants; `zones` fixes that on or
  * off and drops the toggle. Calls `onUnavailable` without WebGL.
  */
-export function TowerView({ pods, waterPct, lightLevel, pumpOn = false, selected = null, onSelect, onClose, onPart, partLabels, controls, status, podAction, aside, legend = true, zones: fixedZones, thinning, onUnavailable }: {
+export function TowerView({ pods, columns, waterPct, lightLevel, pumpOn = false, selected = null, onSelect, onClose, onPart, partLabels, controls, status, podAction, aside, legend = true, zones: fixedZones, thinning, onUnavailable }: {
   pods: PodState[]
+  /** The tower's columns when the unit was set up as neither a Home nor a Studio; unset, by its pod count. */
+  columns?: number
   waterPct: number | null
   lightLevel: number
   pumpOn?: boolean
@@ -253,7 +255,7 @@ export function TowerView({ pods, waterPct, lightLevel, pumpOn = false, selected
       // private window: the choice lasts for this visit
     }
   }
-  const model = towerModel(podCount)
+  const model = towerModel(podCount, columns)
 
   // The wireframe stands in until the tower comes near the viewport; three.js is the page's biggest download.
   useEffect(() => {
@@ -285,6 +287,7 @@ export function TowerView({ pods, waterPct, lightLevel, pumpOn = false, selected
       const { mountTower } = mod
       mount.current = mountTower(el, {
         podCount,
+        columns,
         onHover: setHover,
         onSelect: (t) => {
           if (t.kind === 'pod') latest.current.onSelect(t.slot)
@@ -312,7 +315,7 @@ export function TowerView({ pods, waterPct, lightLevel, pumpOn = false, selected
       mount.current?.dispose()
       mount.current = null
     }
-  }, [podCount, preloaded])
+  }, [podCount, columns, preloaded])
 
   useEffect(() => {
     pinned.current = pods.filter(p => p.slot === selected || p.slot === hovered || isFlagged(p)).map(p => p.slot)
@@ -327,14 +330,14 @@ export function TowerView({ pods, waterPct, lightLevel, pumpOn = false, selected
   const partLabel = hover?.kind === 'part' && onPart ? partLabels?.[hover.part] : undefined
   return (
     <div ref={host} data-testid="tower-3d" className="@container relative h-[calc(100dvh-2.5rem)] min-h-[520px] w-full overflow-hidden rounded-xl border border-line bg-surface max-[900px]:h-[70dvh] max-[900px]:min-h-[440px]">
-      <TowerWireframe pods={pods} podCount={podCount} fading={ready} />
+      <TowerWireframe pods={pods} podCount={podCount} columns={columns} fading={ready} />
       {!ready && <span className="sr-only" aria-live="polite">Loading the tower…</span>}
       {controls && <div className="absolute left-3 top-3 z-10 flex flex-wrap items-start gap-2">{controls}</div>}
       {ready && anchors && pods.filter(isFlagged).map((p) => {
         const at = anchors.at.get(p.slot)
         return at && <PodFlag key={p.slot} pod={p} at={at} picked={p.slot === selected} onSelect={onSelect} />
       })}
-      {shownPod && ready && shownAt && anchors && <PodCallout pod={shownPod} at={shownAt} width={anchors.width} height={anchors.height} reserve={aside != null && anchors.width >= ASIDE_MIN ? ASIDE_RESERVE : 0} pinned={shownPod.slot === selected} onClose={onClose} action={shownPod.slot === selected ? podAction : undefined} light={zones ? podLight(pods, shownPod.slot) : null} thinning={thinning?.(shownPod.slot)} />}
+      {shownPod && ready && shownAt && anchors && <PodCallout pod={shownPod} at={shownAt} width={anchors.width} height={anchors.height} reserve={aside != null && anchors.width >= ASIDE_MIN ? ASIDE_RESERVE : 0} pinned={shownPod.slot === selected} onClose={onClose} action={shownPod.slot === selected ? podAction : undefined} light={zones ? podLight(pods, shownPod.slot, undefined, columns) : null} thinning={thinning?.(shownPod.slot)} />}
       {aside != null && <div className="absolute bottom-10 right-3 top-16 z-10 hidden flex-col @min-[900px]:flex" style={{ width: ASIDE_W }}>{aside}</div>}
       <div className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
         {status && <div className="pointer-events-auto flex flex-wrap items-start justify-end gap-2">{status}</div>}

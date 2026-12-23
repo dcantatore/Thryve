@@ -14,9 +14,9 @@ const STATUS_FILL: Record<PodState['status'], string> = {
  * model. It needs no three.js, so it shows at once: the lines draw in, the pods
  * fill with their status, and it fades out as the 3D view fades in.
  */
-export function TowerWireframe({ pods, podCount, fading }: { pods: PodState[], podCount: number, fading: boolean }) {
-  const shape = towerShape(podCount)
-  const places = podPlaces(podCount)
+export function TowerWireframe({ pods, podCount, columns, fading }: { pods: PodState[], podCount: number, columns?: number, fading: boolean }) {
+  const shape = towerShape(podCount, columns)
+  const places = podPlaces(podCount, columns)
   const status = new Map(pods.map(p => [p.slot, p.status]))
   const baseWidth = shape.width + 0.14
   const top = shape.height + 0.08

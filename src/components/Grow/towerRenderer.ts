@@ -11,6 +11,8 @@ import { createTower, DARK_PALETTE, LIGHT_PALETTE, type TowerState, type TowerTa
 
 export interface TowerMountOptions {
   podCount: number
+  /** The tower's columns when it was set up as neither a Home nor a Studio. */
+  columns?: number
   onHover: (target: TowerTarget | null) => void
   onSelect: (target: TowerTarget) => void
   onReady: () => void
@@ -54,7 +56,7 @@ export function mountTower(host: HTMLElement, o: TowerMountOptions) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
   const scene = new THREE.Scene()
-  const tower = createTower(THREE, o.podCount, isLight() ? LIGHT_PALETTE : DARK_PALETTE)
+  const tower = createTower(THREE, o.podCount, isLight() ? LIGHT_PALETTE : DARK_PALETTE, o.columns)
   scene.add(tower.root)
   const lookY = tower.shape.height * 0.5
   const room = createRoom(THREE, scene, renderer, isLight(), tower.shape.height)

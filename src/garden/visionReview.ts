@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { AnalysisRow, Capture, Store } from '../store/types'
+import { storeViews } from '../unit/layout'
 import { cameraOf } from '../vision/regions'
 import { CameraEvidence, cameraEvidence, occupancy } from './plantHistory'
 
@@ -32,19 +33,20 @@ export function visionReview(store: Store, wanted?: z.infer<typeof Method>): z.i
   const methods = [...remote.values()].sort((a, b) => a.analyzer.localeCompare(b.analyzer) || b.version - a.version)
   const selected = wanted ? methods.find(m => same(m, wanted)) ?? null : methods[0] ?? null
   const calibration = store.settings.get().podRegions
+  const views = storeViews(store)
   const items: z.infer<typeof VisionReview>['items'] = []
   if (selected) {
     for (const life of store.plantJournal.active()) {
       if (life.slot === null) continue
       const slot = life.slot
-      const camera = cameraOf(slot)
+      const camera = cameraOf(slot, views)
       if (!camera) continue
       const start = occupancy(store.plantJournal.events(life.id)).at(-1)?.from
       const atSlot = seen.filter(f => f.capture.camera === camera && start && f.capture.ts >= start)
       const paired = atSlot.flatMap(({ capture, rows }) => {
         const device = rows.find(r => r.slot === slot && r.source === 'device' && r.analyzer === reference && r.version === referenceVersion)
         const worker = rows.find(r => r.slot === slot && r.source === 'remote' && same(r, selected))
-        return device && worker && cameraEvidence(capture, slot, calibration).box ? [{ capture, device, worker }] : []
+        return device && worker && cameraEvidence(capture, slot, calibration, views).box ? [{ capture, device, worker }] : []
       })
       const latest = paired[0]
       if (!latest) continue
@@ -52,7 +54,7 @@ export function visionReview(store: Store, wanted?: z.infer<typeof Method>): z.i
       const diff = Math.abs(latest.device.value - latest.worker.value)
       if (diff < 0.05) continue
       items.push({ slot, plant: life.plant, deviceCover: latest.device.value, workerCover: latest.worker.value, difference: diff,
-        photo: cameraEvidence(latest.capture, slot, calibration), before: before ? cameraEvidence(before.capture, slot, calibration) : null })
+        photo: cameraEvidence(latest.capture, slot, calibration, views), before: before ? cameraEvidence(before.capture, slot, calibration, views) : null })
     }
   }
   return { methods, selected, reference, items: items.sort((a, b) => b.difference - a.difference || a.slot - b.slot).slice(0, 12) }

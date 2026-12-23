@@ -4,6 +4,7 @@
  * model already stored, the same results the tagger's suggestions use (#261).
  */
 import type { Store } from '../store/types'
+import { storeViews } from '../unit/layout'
 import { cameraOf, podRegions } from './regions'
 import { POD_STATE_ID } from './podState'
 import { SUGGEST_CONFIDENCE } from './suggestLabel'
@@ -30,11 +31,12 @@ export function seenEmpty(store: Pick<Store, 'pods' | 'analyses' | 'settings'>, 
   const planted = store.pods.list().filter(p => p.status !== 'empty' && p.status !== 'seeded')
   if (!planted.length) return []
   const calibration = store.settings.get().podRegions
-  const boxes = { upper: podRegions('upper', calibration), lower: podRegions('lower', calibration) }
+  const views = storeViews(store)
+  const boxes = { upper: podRegions('upper', calibration, views), lower: podRegions('lower', calibration, views) }
   const since = now.getTime() - SEEN_MAX_AGE_MS
   const changedAt = new Map<number, string>()
   for (const pod of planted) {
-    const camera = cameraOf(pod.slot)
+    const camera = cameraOf(pod.slot, views)
     if (camera && boxes[camera][pod.slot]) changedAt.set(pod.slot, pod.updatedAt)
   }
   if (!changedAt.size) return []

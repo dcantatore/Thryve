@@ -10,7 +10,7 @@ import { Recorder } from '../../telemetry/recorder'
 import { downsample, MemoryStore } from '../memory'
 import { defaultMigrationsFolder, MAX_HELD_QUALITY, MAX_HELD_TELEMETRY, SqliteStore } from '../sqlite'
 import type { AnalysisRow, PodLabel, PodLabelValue, Store, TelemetryPoint } from '../types'
-import { MAX_LIGHT_RECEIPTS } from '../types'
+import { MAX_LIGHT_RECEIPTS, PodsInUse } from '../types'
 
 const impls: [string, () => Store][] = [
   ['MemoryStore', () => new MemoryStore(30)],
@@ -188,6 +188,57 @@ for (const [name, make] of impls) {
       const p = store.pods.update(7, { plant: 'Basil', status: 'seeded', plantedAt: '2026-01-01' }, 't')
       expect(p).toMatchObject({ slot: 7, plant: 'Basil', status: 'seeded' })
       expect(() => store.pods.update(31, {}, 't')).toThrow()
+    })
+
+    it('pods: a tower made smaller loses its empty pods past the count, and gains empty ones when it grows', () => {
+      store = make()
+      store.pods.update(7, { plant: 'Basil', status: 'growing' }, '2026-12-01T00:00:00Z')
+      const studio = store.pods.resize(16, '2026-12-02T00:00:00Z')
+      expect(studio.map(p => p.slot)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1))
+      expect(store.pods.list()).toHaveLength(16)
+      // A pod it keeps is untouched.
+      expect(studio[6]).toMatchObject({ slot: 7, plant: 'Basil', status: 'growing', updatedAt: '2026-12-01T00:00:00Z' })
+      expect(() => store.pods.update(17, {}, 't')).toThrow()
+
+      const home = store.pods.resize(30, '2026-12-03T00:00:00Z')
+      expect(home).toHaveLength(30)
+      expect(home[16]).toMatchObject({ slot: 17, plant: null, status: 'empty', notes: '', statusSince: '2026-12-03T00:00:00Z' })
+      expect(home[6]).toMatchObject({ plant: 'Basil', status: 'growing' })
+      // The same size again changes nothing.
+      expect(store.pods.resize(30, '2026-12-04T00:00:00Z')).toEqual(home)
+    })
+
+    it('pods: a tower is not made smaller while a pod it would lose holds something', () => {
+      store = make()
+      store.pods.update(18, { plant: 'Mint', status: 'growing' }, 't')
+      store.pods.update(22, { status: 'seeded' }, 't')
+      store.pods.update(29, { notes: 'cracked cup' }, 't')
+      store.pods.update(3, { plant: 'Kale', status: 'growing' }, 't')
+      const before = store.pods.list()
+      let refused: unknown
+      try {
+        store.pods.resize(16, 't2')
+      }
+      catch (e) {
+        refused = e
+      }
+      expect(refused).toBeInstanceOf(PodsInUse)
+      expect((refused as PodsInUse).slots).toEqual([18, 22, 29])
+      expect(store.pods.list()).toEqual(before)
+      // Emptied, they go.
+      for (const slot of [18, 22]) store.pods.update(slot, { plant: null, status: 'empty' }, 't3')
+      store.pods.update(29, { notes: '' }, 't3')
+      expect(store.pods.resize(16, 't4')).toHaveLength(16)
+      expect(store.pods.list()[2]).toMatchObject({ slot: 3, plant: 'Kale' })
+    })
+
+    it('settings: the tower layout is unset until a model is picked, and round-trips', () => {
+      store = make()
+      expect(store.settings.get().unitLayout).toBeNull()
+      store.settings.update({ unitLayout: { columns: 2, cameras: ['upper'] } })
+      expect(store.settings.get().unitLayout).toEqual({ columns: 2, cameras: ['upper'] })
+      store.settings.update({ unitLayout: null })
+      expect(store.settings.get().unitLayout).toBeNull()
     })
 
     it('captures list newest first and prune keeps N', () => {
@@ -715,6 +766,28 @@ describe('SqliteStore on disk', () => {
         expect(lights).toHaveLength(MAX_LIGHT_RECEIPTS)
         expect(lights.at(-1)?.at).toBe('2026-11-26T16:01:00.000Z')
         expect(second.diagnostics.attempts(['am:2026-11-26:960'])).toMatchObject([{ attempt: 1, result: 'refused', reason: 'water low' }])
+      }
+      finally { second.close() }
+    }
+    finally { rmSync(root, { recursive: true, force: true }) }
+  })
+  it('keeps a tower set up with fewer pods that size across a restart', () => {
+    const root = mkdtempSync(join(tmpdir(), 'thryve-pods-'))
+    const url = join(root, 'thryve.db')
+    try {
+      const first = new SqliteStore({ url })
+      try {
+        expect(first.pods.list()).toHaveLength(30)
+        first.pods.update(4, { plant: 'Basil', status: 'growing' }, '2026-12-01T00:00:00Z')
+        first.pods.resize(16, '2026-12-02T00:00:00Z')
+        first.settings.update({ unitLayout: { columns: 2, cameras: ['upper'] } })
+      }
+      finally { first.close() }
+      const second = new SqliteStore({ url })
+      try {
+        expect(second.pods.list()).toHaveLength(16)
+        expect(second.pods.list()[3]).toMatchObject({ slot: 4, plant: 'Basil' })
+        expect(second.settings.get().unitLayout).toEqual({ columns: 2, cameras: ['upper'] })
       }
       finally { second.close() }
     }

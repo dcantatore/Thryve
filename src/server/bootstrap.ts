@@ -35,6 +35,7 @@ import type { Executor } from '../vision/execute'
 import type { ModelRegistry } from '../vision/registry'
 import { AnalysisService } from '../vision/service'
 import { PodCodeService, type CodeReader } from '../vision/podCodes'
+import { followHal } from '../unit/service'
 import type { Context } from './context'
 import { autoLight } from '../care/lightAuto'
 
@@ -108,6 +109,8 @@ export function createCore(opts: CoreOptions): Core {
   const wifi = o.wifi ?? new SimWifi()
   const unsubHal = o.hal.subscribe((event) => {
     events.emit({ kind: 'hal', event })
+    // The layout's cameras are the ones hald runs.
+    if (event.type === 'system' && followHal(o.store, event.system)) events.emit({ kind: 'mutation', path: 'unit' })
     // Holding the button for 10 s opens the Wi-Fi setup hotspot.
     if (event.type === 'button' && event.press === 'setup') {
       void wifi.startSetup().then(() => events.emit({ kind: 'mutation', path: 'network' })).catch((e: Error) => console.warn(`wifi setup: ${e.message}`))

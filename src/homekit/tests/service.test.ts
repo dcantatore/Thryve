@@ -156,6 +156,35 @@ describe('HomeKitService', () => {
     expect(store.settings.get().homekitEnabled).toBe(true)
   })
 
+  it('a rebuild publishes again with the same identity and pairings, and does nothing while off', async () => {
+    const { svc, store, bridge, seen } = setup()
+    // Off: nothing to rebuild, and it stays off.
+    expect(await svc.rebuild()).toMatchObject({ enabled: false, running: false })
+    expect(bridge.published).toHaveLength(0)
+
+    const on = await svc.setEnabled(true)
+    const before = seen.length
+    const again = await svc.rebuild()
+    expect(again).toMatchObject({ enabled: true, running: true, setupCode: on.setupCode, error: null })
+    // Unpublished once and published a second time, as the same accessory.
+    expect(bridge.unpublish).toHaveBeenCalledTimes(1)
+    expect(bridge.published).toHaveLength(2)
+    expect(bridge.published[1]?.identity.username).toBe(bridge.published[0]?.identity.username)
+    expect(bridge.live.size).toBe(1)
+    expect(store.settings.get().homekitEnabled).toBe(true)
+    expect(seen.slice(before)).toContainEqual({ kind: 'mutation', path: 'homekit' })
+  })
+
+  it('a rebuild that fails to publish says why and leaves the switch on for the next start', async () => {
+    const { svc, store, bridge } = setup()
+    await svc.setEnabled(true)
+    bridge.fail.next = new Error('port 51826 in use')
+    await expect(svc.rebuild()).rejects.toThrow(/port 51826 in use/)
+    expect(await svc.status()).toMatchObject({ enabled: true, running: false, error: 'port 51826 in use' })
+    expect(store.settings.get().homekitEnabled).toBe(true)
+    expect((await svc.rebuild())).toMatchObject({ running: false })
+  })
+
   it('starts on boot when left on, and logs (not throws) a failure', async () => {
     const a = setup({ enabled: true })
     await a.svc.startIfEnabled()

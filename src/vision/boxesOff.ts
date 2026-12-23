@@ -5,6 +5,7 @@
  * to remove where the camera can't see the pod at all.
  */
 import type { Store } from '../store/types'
+import { storeViews } from '../unit/layout'
 import { cameraOf, type Camera } from './regions'
 
 /** Dismissals older than this say nothing about the box now. */
@@ -24,15 +25,16 @@ export interface BoxOff {
  * in the last OFF_WINDOW_MS, while its box is still the measured default.
  * Moving or removing the box takes it off the list, by slot.
  */
-export function boxesOff(store: Pick<Store, 'dismissals' | 'settings'>, now: Date): BoxOff[] {
+export function boxesOff(store: Pick<Store, 'dismissals' | 'settings' | 'pods'>, now: Date): BoxOff[] {
   const own = store.settings.get().podRegions
+  const views = storeViews(store)
   const photos = new Map<number, Set<string>>()
   for (const d of store.dismissals.range(new Date(now.getTime() - OFF_WINDOW_MS).toISOString(), now.toISOString())) {
     photos.set(d.slot, (photos.get(d.slot) ?? new Set()).add(d.captureId))
   }
   const out: BoxOff[] = []
   for (const [slot, ids] of [...photos].sort(([a], [b]) => a - b)) {
-    const camera = cameraOf(slot)
+    const camera = cameraOf(slot, views)
     if (!camera || ids.size < OFF_PHOTOS || own?.[camera]?.[slot] !== undefined) continue
     out.push({ camera, slot, photos: ids.size })
   }

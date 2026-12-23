@@ -21,6 +21,7 @@ function fake(o: Partial<HomeKitControl> = {}): HomeKitControl {
     status: async () => ON,
     setEnabled: async enabled => ({ ...ON, enabled, running: enabled }),
     resetPairing: async () => ({ ...ON, setupCode: '111-22-333' }),
+    rebuild: async () => ON,
     seedProbe: () => ({ resolved: 'hal-unit-id', sources: [{ source: 'hal-unit-id', present: true, usable: true }], identity: { derivedFrom: 'hal-unit-id', rotation: 0, derivedAt: 1 } }),
     debug: minutes => ({ until: minutes ? '2026-11-09T12:00:00.000Z' : null }),
     ...o,
