@@ -12,7 +12,9 @@ import type { AppRouter } from '@/src/server/routers/app'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import type { PodRect } from '@/src/vision/greenArea'
 import { POD_STATES } from '@/src/vision/podState'
-import { cameraSlots, podRegions, type PodRegions } from '@/src/vision/regions'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
+import { podsLabel } from '@/src/unit/layout'
+import { cameraSlots, podRegions, type PodRegions, type PodViews } from '@/src/vision/regions'
 import { LabelPods } from './LabelPods'
 import { DatasetExport } from './DatasetExport'
 import { FrameQualityNote } from './FrameQualityNote'
@@ -84,7 +86,10 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
   const [pinned, setPinned] = useState<number | null>(null)
   const [slot, setSlot] = useState(0)
   const latest = [useLatest('upper'), useLatest('lower')]
-  const calibration = useCalibration()
+  // The cameras the pods are shared between: both on a Home, one on a Studio.
+  const unit = useUnitLayout()
+  const present = latest.filter(l => unit.views.pods[l.camera] !== undefined)
+  const calibration = useCalibration(unit.views)
   const queue = useTeachQueue({ upper: latest[0]?.frame, lower: latest[1]?.frame }, calibration.boxes)
   const labelStats = trpc.vision.labelStats.useQuery()
   const told = usePodStories(latest, pods.data ?? [])
@@ -98,7 +103,7 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
   const list = analyzers.data ?? []
   const colorOf = (k: string) => colorAt(Math.max(0, list.findIndex(a => listingKey(a) === k)))
   const primary = list.find(a => a.primary) ?? list[0]
-  const cameras = shown === 'both' ? latest : latest.filter(l => l.camera === shown)
+  const cameras = shown === 'both' || present.length < 2 ? present : present.filter(l => l.camera === shown)
   const pod = (slot: number) => pods.data?.find(p => p.slot === slot)
   // A pod picked on a photo, in the list or on the towers pins it (again unpins it) and points the Methods chart at it.
   const pick = (s: number) => {
@@ -133,7 +138,8 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
       {cameras.map(l => still(l, v))}
     </div>
   )
-  const cameraPicker = <SegmentedControl ariaLabel="Camera" size="sm" options={SHOWN} value={shown} onChange={setShown} />
+  // One camera leaves nothing to choose between.
+  const cameraPicker = present.length > 1 ? <SegmentedControl ariaLabel="Camera" size="sm" options={SHOWN} value={shown} onChange={setShown} /> : null
   const comparisonRows = tab === 'methods'
     ? latest.flatMap((l) => {
         const boxes = calibration.boxes(l.camera)
@@ -307,6 +313,7 @@ function Still({ latest, view, analyzer, empty, pod, trend, analyzers, colorOf, 
   onChange?: (slot: number, r: PodRect) => void
   onRemove?: (slot: number) => void
 }) {
+  const { views } = useUnitLayout()
   const { camera, frame, rows, states } = latest
   // The box takes the still's own shape once it loads, so the bounds sit where the analysers put them.
   const [ratio, setRatio] = useState(4 / 3)
@@ -352,7 +359,7 @@ function Still({ latest, view, analyzer, empty, pod, trend, analyzers, colorOf, 
       </div>
       <figcaption className="flex flex-wrap gap-x-2 text-xs text-fg-3">
         <span className="text-fg-2">{title(camera)}</span>
-        <span>{camera === 'upper' ? 'pods 1–15' : 'pods 16–30'}</span>
+        <span>{podsLabel(views.pods[camera])}</span>
         {view === 'bounds' && <span>{calibrated ? '· calibrated boxes' : '· measured boxes'}</span>}
         {frame && <FrameQualityNote id={frame.id} />}
         {frame && <span className="ml-auto font-mono text-[11px]">{fmtStamp(frame.ts)}</span>}
@@ -397,7 +404,7 @@ function sameRegions(a: PodRegions, b: PodRegions): boolean {
   return true
 }
 
-function useCalibration() {
+function useCalibration(views: PodViews) {
   const utils = trpc.useUtils()
   const { show } = useToast()
   const saved = trpc.vision.regions.useQuery()
@@ -406,7 +413,7 @@ function useCalibration() {
   const [done, setDone] = useState(false)
   const stored = (camera: Camera): PodRegions => {
     const row = saved.data?.find(r => r.camera === camera)
-    return row ? Object.fromEntries(row.regions.map(({ slot, x, y, w, h, coreX, coreY }) => [slot, { x, y, w, h, coreX, coreY }])) : podRegions(camera)
+    return row ? Object.fromEntries(row.regions.map(({ slot, x, y, w, h, coreX, coreY }) => [slot, { x, y, w, h, coreX, coreY }])) : podRegions(camera, null, views)
   }
   const boxes = (camera: Camera): PodRegions => {
     const merged = { ...stored(camera), ...draft?.[camera] }
@@ -414,7 +421,7 @@ function useCalibration() {
   }
   const dirty = !!draft && (['upper', 'lower'] as const).some(camera => !sameRegions(boxes(camera), stored(camera)))
   const canSave = dirty && !saved.isPending && !saved.error && !save.isPending
-  const removed = (camera: Camera, regions = boxes(camera)) => cameraSlots(camera).filter(s => !regions[s])
+  const removed = (camera: Camera, regions = boxes(camera)) => cameraSlots(camera, views).filter(s => !regions[s])
   return {
     draft,
     dirty,
@@ -432,13 +439,13 @@ function useCalibration() {
     },
     move: (camera: Camera, slot: number, r: PodRect) => setDraft(d => ({ ...d, [camera]: { ...d?.[camera], [slot]: r } })),
     remove: (camera: Camera, slot: number) => setDraft(d => ({ ...d, [camera]: { ...d?.[camera], [slot]: null } })),
-    restore: (camera: Camera, slot: number) => setDraft(d => ({ ...d, [camera]: { ...d?.[camera], [slot]: podRegions(camera)[slot] as PodRect } })),
-    reset: (cameras: Camera[]) => setDraft(d => ({ ...d, ...Object.fromEntries(cameras.map(c => [c, podRegions(c)])) })),
+    restore: (camera: Camera, slot: number) => setDraft(d => ({ ...d, [camera]: { ...d?.[camera], [slot]: podRegions(camera, null, views)[slot] as PodRect } })),
+    reset: (cameras: Camera[]) => setDraft(d => ({ ...d, ...Object.fromEntries(cameras.map(c => [c, podRegions(c, null, views)])) })),
     cancel: () => setDraft(null),
     save: async () => {
       if (!canSave) return
       try {
-        for (const camera of ['upper', 'lower'] as const) {
+        for (const camera of (['upper', 'lower'] as const).filter(c => views.pods[c] !== undefined)) {
           const regions = boxes(camera)
           await save.mutateAsync({ camera, regions: Object.entries(regions).map(([slot, r]) => ({ slot: Number(slot), ...r })), removed: removed(camera, regions) })
         }

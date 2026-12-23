@@ -7,10 +7,12 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/src/components/ds/core'
 import { SegmentedControl } from '@/src/components/ds/forms'
 import { DOCS_BASE } from '@/src/components/Search/docsIndex'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { pumpFault } from '@/src/lib/pumpFault'
 import { fmtStamp, timeAgo } from '@/src/lib/timeAgo'
 import type { AppRouter } from '@/src/server/routers/app'
 import { trpc } from '@/src/utils/trpc'
+import { HOME_VIEWS, type PodViews } from '@/src/vision/regions'
 
 type AlertRow = inferRouterOutputs<AppRouter>['alerts']['list'][number]
 
@@ -83,19 +85,20 @@ const VIEW: Record<string, { to: string, label: string }> = {
   reminder_first_harvest: { to: '/grow', label: 'View grow' },
   reminder_schedule_switch: { to: '/grow', label: 'View grow' },
 }
-const PODS = { upper: '1–15', lower: '16–30' } as const
 
 /** The page that shows an alert's part of the tower, and the link's words. */
 export const alertView = (kind: string): { to: string, label: string } | undefined => VIEW[kind]
 
 export const categoryOf = (kind: string): 'hardware' | 'reminder' | 'service' => (HARDWARE.has(kind) ? 'hardware' : kind.startsWith('reminder_') || kind.startsWith('chore_') ? 'reminder' : 'service')
 
-/** Title and detail for an alert; a camera alert names the camera and the pods it covers. */
-export function describeAlert(a: Pick<AlertRow, 'kind' | 'detail'>): { title: string, detail: string } {
+/** Title and detail for an alert; a camera alert names the camera and the pods it covers on this unit (a Home's unless `views` says otherwise). */
+export function describeAlert(a: Pick<AlertRow, 'kind' | 'detail'>, views: PodViews = HOME_VIEWS): { title: string, detail: string } {
   const cam = a.kind === 'camera_missing' ? /^(upper|lower) camera returned (\d+) bytes/.exec(a.detail) : null
   if (cam) {
-    const camera = cam[1] as keyof typeof PODS
-    return { title: `${camera === 'upper' ? 'Upper' : 'Lower'} camera not capturing`, detail: `Returned ${cam[2]} bytes on the last capture. Pods ${PODS[camera]} have no new photos.` }
+    const camera = cam[1] as 'upper' | 'lower'
+    const pods = views.pods[camera]
+    const without = pods ? ` ${pods[0] === pods[1] ? `Pod ${pods[0]} has` : `Pods ${pods[0]}–${pods[1]} have`} no new photos.` : ''
+    return { title: `${camera === 'upper' ? 'Upper' : 'Lower'} camera not capturing`, detail: `Returned ${cam[2]} bytes on the last capture.${without}` }
   }
   // The current guard says what the pump drew; the title keeps which fault it is.
   const pump = a.kind === 'pump_fault' ? pumpFault(a.detail) : null
@@ -121,6 +124,7 @@ export function AlertsPage() {
   const history = trpc.alerts.list.useQuery({ activeOnly: false, limit: HISTORY_PAGE_SIZE + 1, offset: page * HISTORY_PAGE_SIZE }, { enabled: view === 'all' })
   const open = trpc.alerts.list.useQuery({ activeOnly: true })
   const pods = trpc.grow.pods.useQuery()
+  const { views } = useUnitLayout()
   const ack = trpc.alerts.acknowledge.useMutation({
     onSuccess: () => {
       void utils.alerts.invalidate()
@@ -160,7 +164,7 @@ export function AlertsPage() {
         )}
         {rows.map((a) => {
           const cat = categoryOf(a.kind)
-          const { title, detail } = describeAlert(a)
+          const { title, detail } = describeAlert(a, views)
           const Icon = ICON[a.kind] ?? Bell
           const hot = a.active && cat === 'hardware'
           const tone = cat === 'hardware' ? 'attention' : 'ready'

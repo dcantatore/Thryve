@@ -6,8 +6,10 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/src/components/ds/core'
 import { Modal } from '@/src/components/ds/feedback'
 import { useToast } from '@/src/components/ds/toast'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { fmtStamp, timeAgo } from '@/src/lib/timeAgo'
 import type { AppRouter } from '@/src/server/routers/app'
+import { podsLabel } from '@/src/unit/layout'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import { useTimelapse } from './timelapse'
 
@@ -15,9 +17,9 @@ type Cam = 'upper' | 'lower'
 type Frame = inferRouterOutputs<AppRouter>['camera']['list'][number]
 type Alert = inferRouterOutputs<AppRouter>['alerts']['list'][number]
 
-const CAMS: Record<Cam, { name: string, pods: string }> = {
-  upper: { name: 'Upper', pods: 'pods 1–15' },
-  lower: { name: 'Lower', pods: 'pods 16–30' },
+const CAMS: Record<Cam, { name: string }> = {
+  upper: { name: 'Upper' },
+  lower: { name: 'Lower' },
 }
 const DAY = 86_400_000
 /** The strip groups frames into at most this many bars; the scrubber still reaches every frame. */
@@ -43,10 +45,21 @@ export function cameraFailure(camera: Cam, latest: Frame | undefined, alerts: Al
   return latest && latest.ts > failure.ts ? null : failure
 }
 
+/** Where a camera's cable goes: the USB hub on a Home, the Pi itself on a Studio; null when the unit's model doesn't say. */
+const cableAt = (hub: boolean | null) => (hub === null ? 'its USB cable' : `its cable at the ${hub ? 'USB hub' : 'Pi'}`)
+
 /** What the failure means for the user: the byte count when the camera sent a stub, else the server's message. */
-export function failureHint(message: string): string {
+export function failureHint(message: string, hub: boolean | null = true): string {
   const bytes = /returned (\d+) bytes/.exec(message)?.[1]
-  return `${bytes ? `Last capture returned ${bytes} bytes.` : `Last capture failed: ${message}.`} Check its cable at the USB hub, then capture again or restart the camera.`
+  return `${bytes ? `Last capture returned ${bytes} bytes.` : `Last capture failed: ${message}.`} Check ${cableAt(hub)}, then capture again or restart the camera.`
+}
+
+/** What the restart dialog says of the cameras' wiring. */
+export function wiringHint(hub: boolean | null): string {
+  if (hub === null) return 'The cameras are USB modules, not a second Raspberry Pi. If one stays offline, reseat its cable, then restart the unit.'
+  return hub
+    ? 'Both cameras are USB modules on a small hub, not a second Raspberry Pi. If the hub itself is missing, reseat the cable between the Pi and the hub, then restart the unit.'
+    : 'The camera is a USB module plugged straight into the Pi, not a second Raspberry Pi. If it stays offline, reseat its cable at the Pi, then restart the unit.'
 }
 
 /** Split `n` frames into at most `max` runs of consecutive indices: [start, end] inclusive. */
@@ -80,6 +93,7 @@ function useCamera(camera: Cam) {
  * Both on a Home; only the ones hald reports on a unit set up with fewer, such as a Studio's one.
  */
 export function CamerasPage() {
+  const unit = useUnitLayout()
   const upper = useCamera('upper')
   const lower = useCamera('lower')
   const settings = trpc.settings.get.useQuery()
@@ -117,11 +131,11 @@ export function CamerasPage() {
           <CameraOff size={16} />
           <div className="font-medium text-fg">No cameras on this unit</div>
           <p className="max-w-[420px] leading-normal">
-            hald reports none. To add one, list it under
+            The hardware daemon reports none. Pick your Gardyn model under
             {' '}
-            <code className="font-mono text-[12px]">[[camera]]</code>
+            <Link to="/settings" hash="unit" className="text-link hover:text-fg">Settings › Unit</Link>
             {' '}
-            in hal.toml, then restart hald and core.
+            to set its cameras up.
           </p>
         </div>
       )}
@@ -134,6 +148,8 @@ export function CamerasPage() {
             frames={c.frames}
             failure={cameraFailure(c.camera, c.frames.at(-1), alerts.data ?? [], c.local)}
             now={now}
+            pods={podsLabel(unit.views.pods[c.camera])}
+            hub={unit.hub}
             pending={c.capture.isPending}
             restarting={c.restart.isPending}
             lastRestart={c.restart.data ?? null}
@@ -153,11 +169,15 @@ export function CamerasPage() {
   )
 }
 
-function CameraCard({ camera, frames, failure, now, pending, restarting, lastRestart, onCapture, onRestart }: {
+function CameraCard({ camera, frames, failure, now, pods, hub, pending, restarting, lastRestart, onCapture, onRestart }: {
   camera: Cam
   frames: Frame[]
   failure: CameraFailure | null
   now: number
+  /** "pods 1–15": the pods this camera sees on this unit. */
+  pods: string
+  /** Whether the cameras sit behind a USB hub; null when the unit's model doesn't say. */
+  hub: boolean | null
   pending: boolean
   restarting: boolean
   lastRestart: { ok: boolean, detail: string, ts: string } | null
@@ -192,7 +212,7 @@ function CameraCard({ camera, frames, failure, now, pending, restarting, lastRes
                 <CameraOff size={16} className="text-pod-attention" />
                 <div className="font-medium text-fg">{`${cam.name} camera is offline`}</div>
                 <p className="font-mono text-[11px] text-pod-attention">{lastSeen}</p>
-                <p className="max-w-[280px] leading-normal">{failureHint(failure.message)}</p>
+                <p className="max-w-[280px] leading-normal">{failureHint(failure.message, hub)}</p>
               </div>
             )
           : frame
@@ -200,7 +220,7 @@ function CameraCard({ camera, frames, failure, now, pending, restarting, lastRes
             : <span className="font-mono text-xs text-pod-empty">No frames yet</span>}
         <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-md bg-app/80 px-2 py-1 text-[11px] text-fg">
           <span className={cn('size-1.5 rounded-full', failure ? 'bg-pod-attention' : 'bg-pod-ok')} />
-          {`${cam.name} · ${cam.pods}`}
+          {`${cam.name} · ${pods}`}
         </span>
         {frame && !showFailure && (
           <span className="absolute bottom-3 right-3 flex gap-1.5">
@@ -315,7 +335,9 @@ function CameraCard({ camera, frames, failure, now, pending, restarting, lastRes
             {' '}
             {cam.name.toLowerCase()}
             {' '}
-            camera&apos;s USB connection. It does not reboot the Pi. Both cameras are USB modules on a small hub, not a second Raspberry Pi. If the hub itself is missing, reseat the cable between the Pi and the hub, then restart the unit.
+            camera&apos;s USB connection. It does not reboot the Pi.
+            {' '}
+            {wiringHint(hub)}
           </p>
         </Modal>
       )}

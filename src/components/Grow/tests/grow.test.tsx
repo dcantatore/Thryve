@@ -24,6 +24,8 @@ vi.mock('@/src/utils/trpc', () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ grow: { invalidate: calls.invalidateGrow }, protocol: { invalidate: calls.invalidateProtocol } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       grow: { current: query('grow'), pods: query('pods'), harvest: query('harvest'), start: mutation('start'), end: mutation('end'), setStage: mutation('setStage'), updatePod: mutation('updatePod'), markHarvested: mutation('markHarvested'), swapPods: mutation('swapPods') },
       settings: { get: query('settings') },
       camera: { list: query('captures') },
@@ -95,6 +97,21 @@ describe('Grow', () => {
     render(<GrowPage />)
     expect(screen.getByText('TOWER B · PODS 9–16')).toBeTruthy()
     expect(screen.queryByText(/TOWER C/)).toBeNull()
+  })
+
+  it('splits the towers by the columns a unit was set up with, when they aren\'t the pod count\'s', () => {
+    // 20 pods would be three towers by count; this unit was set up with two columns.
+    data.set('pods', Array.from({ length: 20 }, (_, i) => pod(i + 1)))
+    const { unmount } = render(<GrowPage />)
+    expect(screen.getByText('TOWER C · PODS 15–20')).toBeTruthy()
+    unmount()
+    data.set('unit', { layout: { pods: 20, columns: 2, cameras: [{ name: 'upper', pods: [1, 20] }] }, model: { selected: 'other', suggested: null, suggestedWhy: '' } })
+    render(<GrowPage />)
+    expect(screen.getByText('TOWER A · PODS 1–10')).toBeTruthy()
+    expect(screen.getByText('TOWER B · PODS 11–20')).toBeTruthy()
+    expect(screen.queryByText(/TOWER C/)).toBeNull()
+    fireEvent.click(screen.getByText('Tower'))
+    expect(tower.props?.columns).toBe(2)
   })
 
   it('shows the cycle: name, start, day of its length, stage and counts', () => {

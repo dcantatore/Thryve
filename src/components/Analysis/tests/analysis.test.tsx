@@ -55,6 +55,8 @@ vi.mock('@/src/utils/trpc', () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ vision: { invalidate } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       vision: { analyzers: query('analyzers'), status: query('status'), podTrends: query('podTrends'), allPodSeries: query('allPodSeries'), compare: query('compare'), capture: query('capture'), frameQuality: query('frameQuality'), regions: query('regions'), suggestions: query('suggestions'), labels: query('labels'), labelStats: query('labelStats'), podCodes: query('podCodes'), boxesOff: query('boxesOff'), agreement: query('agreement'), podLabels: query('podLabels'), setPrimary: mutation('setPrimary'), rerun: mutation('rerun'), setRegions: mutation('setRegions') },
       camera: { list: query('frames'), get: query('still') },
       grow: { pods: query('pods'), current: query('current') },
@@ -242,6 +244,27 @@ describe('AnalysisPage', () => {
     expect(screen.getByText('0 labelled pods')).toBeTruthy()
     expect(screen.getByText(/No labelled pods yet/)).toBeTruthy()
     expect(screen.queryByRole('img', { name: /agrees with labels/ })).toBeNull()
+  })
+
+  it('shows each camera with the pods it sees, and both to choose between on a Home', () => {
+    render(<AnalysisPage />)
+    expect(screen.getByText('pods 1–15')).toBeTruthy()
+    expect(screen.getByText('pods 16–30')).toBeTruthy()
+    expect(screen.getByRole('tablist', { name: 'Camera' })).toBeTruthy()
+  })
+
+  it('on a Studio shows its one camera over all 16 pods, with no camera to switch to', () => {
+    data.set('unit', { layout: { pods: 16, columns: 2, cameras: [{ name: 'upper', pods: [1, 16] }] }, model: { selected: 'studio_2', suggested: 'studio_2', suggestedWhy: '' } })
+    render(<AnalysisPage />)
+    expect(screen.getByText('pods 1–16')).toBeTruthy()
+    expect(screen.queryByText(/pods 16–30|pods 1–15/)).toBeNull()
+    expect(screen.queryByAltText(/lower camera/)).toBeNull()
+    expect(screen.queryByRole('tablist', { name: 'Camera' })).toBeNull()
+    // The pod boxes too: one camera's, and no camera switch in the tagger.
+    open('Teach')
+    expect(screen.queryByRole('tablist', { name: 'Camera' })).toBeNull()
+    expect(screen.queryByRole('tablist', { name: 'Label camera' })).toBeNull()
+    expect(screen.queryByAltText(/lower camera/)).toBeNull()
   })
 
   it('shows everything known about a pod on hover, and pins it on a click for Methods to chart', () => {

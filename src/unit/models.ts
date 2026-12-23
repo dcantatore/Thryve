@@ -24,6 +24,8 @@ export interface UnitProfile {
   pods: number
   columns: number
   cameras: CameraSetup[]
+  /** Whether the cameras sit behind a USB hub (a Home) or one plugs straight into the Pi (a Studio). */
+  hub: boolean
   tankCapacityL: number
   /** Ranger distance to the water when the tank was just filled, and when the pump would run dry (cm). */
   waterFullCm: number
@@ -34,6 +36,7 @@ const HOME = {
   pods: 30,
   columns: 3,
   cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }],
+  hub: true,
   tankCapacityL: 19,
   waterFullCm: 5,
   waterEmptyCm: 20,
@@ -43,6 +46,7 @@ const STUDIO = {
   pods: 16,
   columns: 2,
   cameras: [{ name: 'upper', rotate: 90 }],
+  hub: false,
   tankCapacityL: 15,
   waterFullCm: 5,
   waterEmptyCm: 22.8,

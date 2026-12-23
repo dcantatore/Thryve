@@ -10,6 +10,7 @@ import type { PodLabelValue, PodStatus } from '@/src/store/types'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import { AGREE_GREEN, agrees } from '@/src/vision/agreement'
 import { POD_STATES } from '@/src/vision/podState'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { cameraOf, type PodRegions } from '@/src/vision/regions'
 import { Agreement } from './Agreement'
 import { AllPods } from './AllPods'
@@ -227,6 +228,7 @@ function PodOverTime({ colorOf, slot, onSlot, pods, trends, boxes }: {
   boxes: (camera: Camera) => PodRegions
 }) {
   const one = slot > 0
+  const { views } = useUnitLayout()
   const cmp = trpc.vision.compare.useQuery({ slot: Math.max(1, slot), metric: 'green_fraction', limit: 200 }, { enabled: one })
   const states = trpc.vision.compare.useQuery({ slot: Math.max(1, slot), metric: 'pod_state', limit: 1 }, { enabled: one })
   // The chart's window, so only the labels it can show are read.
@@ -239,7 +241,7 @@ function PodOverTime({ colorOf, slot, onSlot, pods, trends, boxes }: {
     </Panel>
   )
   const pod = pods.find(p => p.slot === slot)
-  const camera = cameraOf(slot)
+  const camera = cameraOf(slot, views)
   const box = camera ? boxes(camera)[slot] : undefined
   const data = cmp.data ?? []
   const series = data.map(s => ({ name: key(s), color: colorOf(key(s)), points: s.points.map(p => ({ x: Date.parse(p.ts), y: p.value })) }))

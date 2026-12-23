@@ -41,7 +41,7 @@ const PAGES: Record<string, { description: string, keywords: string }> = {
   '/care': { description: 'Chores, the tank log, setup issues, starter rules and connecting an AI assistant', keywords: 'care chores feed top off refresh thin trim roots clean tank log nutrients setup check starter rules ai assistant agent claude mcp kelby' },
   '/autopilot': { description: 'Rules that react to readings, with backtests', keywords: 'automation automations rules backtest dry run kill switch' },
   '/notifications': { description: 'Push rules for Pushover, Pushbullet and Apprise', keywords: 'notifications notify pushover pushbullet apprise push alerts ifttt rules quiet hours cooldown' },
-  '/grow': { description: 'Grow cycle, stages, reminders and the 30 pods', keywords: 'grow cycle pods plants harvest seedling stage tower' },
+  '/grow': { description: 'Grow cycle, stages, reminders and the pods', keywords: 'grow cycle pods plants harvest seedling stage tower' },
   '/garden': { description: 'Activity and outage timeline, plant history, trip readiness, and local vision review', keywords: 'journal history observation incident reboot offline diagnostics harvest vacation away weekend trip worker' },
   '/plan': { description: 'Lay out pods by light zone and stagger sowing dates', keywords: 'plan planner layout light zone placement sow sowing succession catalog ycube seed' },
   '/cameras': { description: 'Stills from both cameras and the timelapse', keywords: 'camera photo picture still timelapse capture' },
@@ -55,6 +55,7 @@ const PAGES: Record<string, { description: string, keywords: string }> = {
 /** The Settings cards, linked by their anchor on the page. */
 const SETTINGS: ReadonlyArray<Omit<SearchEntry, 'crumbs' | 'href'> & { anchor: string }> = [
   { id: 'unit', anchor: 'unit', title: 'Unit', description: 'Name, timezone and units (°C, L, cm or °F, gal, in)', keywords: 'name timezone time zone celsius fahrenheit degrees units metric imperial us gallons litres liters inches centimetres', icon: Settings },
+  { id: 'model', anchor: 'unit', title: 'Gardyn model', description: 'Which Gardyn this is: sets the cameras, the pods and the tank', keywords: 'gardyn model home studio 1.0 2.0 3.0 4.0 pods cameras tower columns other unit type', icon: Settings },
   { id: 'tank', anchor: 'tank', title: 'Tank calibration', description: 'Distance to the water when full and when empty, and the capacity', keywords: 'tank calibration full empty capacity litres liters distance ultrasonic water level', icon: Ruler },
   { id: 'pump', anchor: 'pump', title: 'Pump duty cycle', description: 'How hard the pump runs, its soft start, and a test run', keywords: 'pump power speed duty cycle strength water top tower reboot brown out soft start ramp inrush test run', icon: Waves, boost: 0.7 },
   { id: 'reminders', anchor: 'reminders', title: 'Grow reminders', description: 'Days to thinning, root check, harvest and nutrients', keywords: 'reminders thinning root check harvest nutrients feed days', icon: Timer },

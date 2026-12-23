@@ -9,6 +9,7 @@ import { SegmentedControl, Stepper, TextField, Toggle } from '@/src/components/d
 import { SubNav } from '@/src/components/ds/layout'
 import { HomeKitSection } from '@/src/components/Settings/HomeKitSection'
 import { MaintenanceSection } from '@/src/components/Settings/MaintenanceSection'
+import { ModelRow } from '@/src/components/Settings/ModelRow'
 import { PumpSection } from '@/src/components/Settings/PumpSection'
 import { TankSampling } from '@/src/components/Settings/TankSampling'
 import { Row, Section } from '@/src/components/Settings/Section'
@@ -241,6 +242,7 @@ function SettingsForm({ s, coreVersion, coreHost, system, onSave, saving }: {
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <Section id="unit" title="Unit">
             <Row label="Name"><TextField mono={false} className="w-60" value={str('unitName')} onChange={v => setD({ ...d, unitName: v })} /></Row>
+            <ModelRow />
             <Row label="Timezone" sub="Schedules run in this zone">
               <span className="relative inline-flex w-60">
                 <select

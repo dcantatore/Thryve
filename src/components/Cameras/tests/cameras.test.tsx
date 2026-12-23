@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buckets, cameraFailure, CamerasPage, failureHint } from '../CamerasPage'
+import { buckets, cameraFailure, CamerasPage, failureHint, wiringHint } from '../CamerasPage'
 
 const { data, capture, restart, invalidate } = vi.hoisted(() => ({
   data: new Map<string, unknown>(),
@@ -18,6 +18,8 @@ vi.mock('@/src/utils/trpc', async () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ camera: { invalidate }, alerts: { invalidate } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       camera: {
         list: { useQuery: (input: { camera: string }) => ({ data: data.get(`frames-${input.camera}`) }) },
         capture: { useMutation: (o?: { onSettled?: () => void }) => {
@@ -61,6 +63,9 @@ vi.mock('@/src/utils/trpc', async () => {
 })
 
 const frame = (camera: 'upper' | 'lower', ts: string) => ({ id: `${camera}-${ts}`, camera, ts, path: `${camera}.jpg`, bytes: 40_000, url: `/api/captures/${camera}-${ts}.jpg` })
+/** `unit.get` on a unit set up as a Studio 2.0. */
+const STUDIO = { layout: { pods: 16, columns: 2, cameras: [{ name: 'upper', pods: [1, 16] }] }, model: { selected: 'studio_2', suggested: 'studio_2', suggestedWhy: '' } }
+
 const alert = (detail: string, raisedAt = '2026-11-01T08:00:00Z', active = true) => ({ id: 1, kind: 'camera_missing', active, detail, raisedAt, clearedAt: null, acknowledgedAt: null, dismissedAt: null })
 
 beforeEach(() => {
@@ -155,6 +160,31 @@ describe('CamerasPage', () => {
     await vi.waitFor(() => expect(capture.calls).toEqual([{ camera: 'upper' }]))
   })
 
+  it('labels each camera with the pods it sees: a Home\'s halves, or all of a Studio\'s 16', () => {
+    data.set('alerts', [])
+    render(<CamerasPage />)
+    expect(within(screen.getByTestId('camera-upper')).getByText('Upper · pods 1–15')).toBeTruthy()
+    expect(within(screen.getByTestId('camera-lower')).getByText('Lower · pods 16–30')).toBeTruthy()
+    cleanup()
+    data.set('system', { system: { caps: { cameras: ['upper'] } } })
+    data.set('unit', STUDIO)
+    render(<CamerasPage />)
+    expect(within(screen.getByTestId('camera-upper')).getByText('Upper · pods 1–16')).toBeTruthy()
+  })
+
+  it('on a Studio, points at the Pi for a camera\'s cable: it has no USB hub', () => {
+    data.set('system', { system: { caps: { cameras: ['upper'] } } })
+    data.set('unit', STUDIO)
+    data.set('alerts', [alert('upper camera returned 4 bytes', '2026-11-01T11:00:00Z')])
+    render(<CamerasPage />)
+    const upper = within(screen.getByTestId('camera-upper'))
+    expect(upper.getByText('Last capture returned 4 bytes. Check its cable at the Pi, then capture again or restart the camera.')).toBeTruthy()
+    fireEvent.click(upper.getByText('Restart camera'))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/The camera is a USB module plugged straight into the Pi, not a second Raspberry Pi\./)).toBeTruthy()
+    expect(dialog.queryByText(/hub/)).toBeNull()
+  })
+
   it('says so when the unit has no cameras, and only then', () => {
     data.set('alerts', [])
     render(<CamerasPage />)
@@ -169,7 +199,7 @@ describe('CamerasPage', () => {
     render(<CamerasPage />)
     const none = within(screen.getByTestId('no-cameras'))
     expect(none.getByText('No cameras on this unit')).toBeTruthy()
-    expect(none.getByText(/list it under/)).toBeTruthy()
+    expect(none.getByText(/Pick your Gardyn model under/)).toBeTruthy()
     expect(screen.queryByTestId('camera-upper')).toBeNull()
     expect(screen.queryByTestId('camera-lower')).toBeNull()
     // Nothing to capture, and old frames aren't counted.
@@ -276,6 +306,17 @@ describe('cameraFailure', () => {
     expect(cameraFailure('lower', latest, [], local)).toEqual(local)
     expect(cameraFailure('lower', latest, [alert('lower camera returned 4 bytes')], local)).toEqual({ ts: local.ts, message: 'lower camera returned 4 bytes' })
     expect(cameraFailure('lower', undefined, [], local)).toEqual(local)
+  })
+})
+
+describe('the cameras\' wiring', () => {
+  it('is a hub on a Home, the Pi on a Studio, and left unsaid when the model doesn\'t tell', () => {
+    expect(failureHint('hald timed out', true)).toBe(failureHint('hald timed out'))
+    expect(failureHint('lower camera returned 4 bytes', false)).toBe('Last capture returned 4 bytes. Check its cable at the Pi, then capture again or restart the camera.')
+    expect(failureHint('hald timed out', null)).toBe('Last capture failed: hald timed out. Check its USB cable, then capture again or restart the camera.')
+    expect(wiringHint(true)).toBe('Both cameras are USB modules on a small hub, not a second Raspberry Pi. If the hub itself is missing, reseat the cable between the Pi and the hub, then restart the unit.')
+    expect(wiringHint(false)).toMatch(/plugged straight into the Pi/)
+    expect(wiringHint(null)).not.toMatch(/hub|Both/)
   })
 })
 

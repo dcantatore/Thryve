@@ -16,6 +16,8 @@ vi.mock('@/src/utils/trpc', () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ vision: { invalidate: vi.fn() } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       vision: { compare: query('compare'), podLabels: query('podLabels'), agreement: query('agreement'), setPrimary: mutation(), rerun: mutation() },
       camera: { list: query('frames'), get: query('still') },
     },

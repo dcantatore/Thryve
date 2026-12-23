@@ -6,7 +6,8 @@ import { SegmentedControl, TextField } from '@/src/components/ds/forms'
 import { cn } from '@/lib/utils'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import { LineChart } from '@/src/components/ds/charts'
-import { cameraOf, podRegions, type RegionCalibration } from '@/src/vision/regions'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
+import { cameraOf, podRegions, type PodViews, type RegionCalibration } from '@/src/vision/regions'
 import { CATALOG } from './plants/catalog'
 import { PlantCare } from './PlantCare'
 import { PlantModel } from './PlantModel'
@@ -59,18 +60,18 @@ const pct = (v: number) => `${Math.round(v * 100)}%`
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', ...(iso.length === 10 ? { timeZone: 'UTC' } : null) })
 const towerName = (i: number) => String.fromCharCode(65 + i)
 
-/** The pods down each of the tower's columns: A holds 1–10 on a Home's three, 1–8 on a Studio's two. */
-function towersOf<T extends { slot: number }>(pods: T[]): T[][] {
+/** The pods down each of the tower's columns: A holds 1–10 on a Home's three, 1–8 on a Studio's two. `columns` is for a unit set up as neither. */
+export function towersOf<T extends { slot: number }>(pods: T[], columns?: number): T[][] {
   if (pods.length === 0) return []
-  const n = towerShape(pods.length).columns
+  const n = towerShape(pods.length, columns).columns
   const per = Math.ceil(pods.length / n)
   return Array.from({ length: n }, (_, i) => pods.slice(i * per, (i + 1) * per)).filter(t => t.length > 0)
 }
 
 /** Which camera sees a pod, and where in its frame: the box the analysers score, calibrated or the default. */
-function podCrop(slot: number, calibration?: RegionCalibration | null) {
-  const camera = cameraOf(slot)
-  const rect = camera ? podRegions(camera, calibration)[slot] : undefined
+function podCrop(slot: number, views: PodViews, calibration?: RegionCalibration | null) {
+  const camera = cameraOf(slot, views)
+  const rect = camera ? podRegions(camera, calibration, views)[slot] : undefined
   return camera && rect ? { camera, rect } : null
 }
 
@@ -108,6 +109,7 @@ export function GrowPage({ tab: asked, pod, onTabChange }: { tab?: GrowTab, pod?
   const pods = trpc.grow.pods.useQuery(undefined, { enabled: podsTab })
   const harvest = trpc.grow.harvest.useQuery(undefined, { enabled: podsTab })
   const settings = trpc.settings.get.useQuery()
+  const { columns } = useUnitLayout()
   // The grow protocol counts from the cycle and picks its track by the pods, so it's read again with them.
   const growChanged = () => {
     void utils.grow.invalidate()
@@ -149,7 +151,7 @@ export function GrowPage({ tab: asked, pod, onTabChange }: { tab?: GrowTab, pod?
     const t = trendBySlot.get(p.slot)
     return { slot: p.slot, status: p.status, plant: p.plant, green: t?.green ?? null, verdict: t?.verdict, recent: t?.recent, notes: p.notes, ageDays: ageDays(p.plantedAt), statusSince: p.statusSince, harvest: outlook.get(p.slot) ?? null }
   })
-  const towers = towersOf(towerPods)
+  const towers = towersOf(towerPods, columns)
   const shownOf = new Map(towerPods.map(p => [p.slot, podShown(p)]))
   const swap = (a: number, b: number) => {
     setSwapping(null)
@@ -245,6 +247,7 @@ export function GrowPage({ tab: asked, pod, onTabChange }: { tab?: GrowTab, pod?
             {shown === 'tower' && (
               <TowerView
                 pods={towerPods}
+                columns={columns}
                 waterPct={sensors.data?.water_level_pct?.value ?? null}
                 lightLevel={light.data?.on ? light.data.level : 0}
                 selected={selected}
@@ -304,7 +307,7 @@ export function GrowPage({ tab: asked, pod, onTabChange }: { tab?: GrowTab, pod?
                     pod={towerPods.find(p => p.slot === draft.slot) ?? { slot: draft.slot, status: saved.status, plant: saved.plant }}
                     tower={towerName(Math.max(0, towers.findIndex(t => t.some(p => p.slot === draft.slot))))}
                     coverPerDay={outlook.get(draft.slot)?.coverPerDay ?? null}
-                    light={podLight(towerPods, draft.slot, draft.plant.trim() || null)}
+                    light={podLight(towerPods, draft.slot, draft.plant.trim() || null, columns)}
                     plantedAt={saved.plantedAt}
                     draft={draft}
                     dirty={dirty}
@@ -366,9 +369,10 @@ function StageBar({ stage, onChange }: { stage: string, onChange: (stage: Stage)
 /** The latest still from the camera that sees `slot`, cut to that pod's crop. */
 function PodCrop({ slot }: { slot: number }) {
   const regions = trpc.vision.regions.useQuery()
-  const camera = cameraOf(slot)
+  const { views } = useUnitLayout()
+  const camera = cameraOf(slot, views)
   const own = regions.data?.find(r => r.camera === camera)
-  const crop = podCrop(slot, camera && own ? { [camera]: Object.fromEntries(own.regions.map(({ slot: s, x, y, w, h }) => [s, { x, y, w, h }])) } : null)
+  const crop = podCrop(slot, views, camera && own ? { [camera]: Object.fromEntries(own.regions.map(({ slot: s, x, y, w, h }) => [s, { x, y, w, h }])) } : null)
   const list = trpc.camera.list.useQuery({ camera: crop?.camera ?? 'upper', limit: 1 }, { enabled: crop !== null })
   const [aspect, setAspect] = useState<number | null>(null)
   if (!crop) return null

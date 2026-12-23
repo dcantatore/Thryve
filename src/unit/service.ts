@@ -43,6 +43,7 @@ const Profile = z.object({
   pods: z.number(),
   columns: z.number(),
   cameras: z.array(Camera),
+  hub: z.boolean(),
   tankCapacityL: z.number(),
   waterFullCm: z.number(),
   waterEmptyCm: z.number(),

@@ -23,6 +23,8 @@ vi.mock('@/src/utils/trpc', () => {
   return {
     trpc: {
       useUtils: () => ({ alerts: { invalidate }, pump: { invalidate } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       alerts: {
         list: { useQuery: (input: { activeOnly: boolean, offset?: number, limit?: number }) => {
           calls.list(input)
@@ -193,6 +195,10 @@ describe('alert helpers', () => {
     expect(describeAlert({ kind: 'camera_missing', detail: 'no camera' })).toEqual({ title: 'Camera not capturing', detail: 'no camera' })
     expect(describeAlert({ kind: 'mystery', detail: '' })).toEqual({ title: 'mystery', detail: '' })
     expect(describeAlert({ kind: 'camera_missing', detail: 'upper camera returned 0 bytes' }).detail).toContain('Pods 1–15')
+    // The pods are the ones the camera sees on this unit: all 16 on a Studio.
+    expect(describeAlert({ kind: 'camera_missing', detail: 'upper camera returned 0 bytes' }, { columns: 2, pods: { upper: [1, 16] } })).toEqual({ title: 'Upper camera not capturing', detail: 'Returned 0 bytes on the last capture. Pods 1–16 have no new photos.' })
+    expect(describeAlert({ kind: 'camera_missing', detail: 'lower camera returned 0 bytes' }, { columns: 2, pods: { upper: [1, 16] } }).detail).toBe('Returned 0 bytes on the last capture.')
+    expect(describeAlert({ kind: 'camera_missing', detail: 'lower camera returned 0 bytes' }).detail).toBe('Returned 0 bytes on the last capture. Pods 16–30 have no new photos.')
     expect(describeAlert({ kind: 'pump_fault', detail: 'pump: dry-run' })).toEqual({ title: 'Pump fault', detail: 'pump: dry-run' })
   })
 
