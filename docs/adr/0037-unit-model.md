@@ -118,6 +118,8 @@ owner presses the button.
   match no model's, which means someone set them.
 - **A refusal changes nothing.** hald refuses a model while a camera it would
   rebuild is taking a still, and core then leaves its half alone.
+- **The choice survives a power cut.** hald syncs `unit.json` to the card before
+  it answers, since the file is written once and not again.
 - **Pod boxes follow the layout.** Boxes the owner placed, and the ones the
   pods' dot codes measured, are kept while the pods each camera sees stay the
   same, and dropped when they change. A camera
@@ -126,9 +128,10 @@ owner presses the button.
 
 ### What follows the model
 
-The capture loop, HomeKit and Home Assistant already follow `caps.cameras`.
-HomeKit builds its accessories once (ADR 0023), so core publishes the bridge
-again when a model changes the cameras; pairings stay. The Grow page, the
+The capture loop already follows `caps.cameras`. HomeKit builds its
+accessories once (ADR 0023), so core publishes the bridge again when a model
+changes the cameras; pairings stay. Core's Home Assistant bridge announces a
+camera the unit gains and withdraws one it gives up as the model changes. The Grow page, the
 Cameras page, Analysis and alerts read the layout, so a Studio shows two towers
 of eight and one camera over pods 1–16.
 

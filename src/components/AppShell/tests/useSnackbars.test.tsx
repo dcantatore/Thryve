@@ -19,6 +19,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/src/utils/trpc', () => ({ trpc: {
   alerts: { list: { useQuery: () => ({ data: alerts.data }) } },
   system: { info: { useQuery: () => ({ data: { system: { limits: { pumpDryGuard: system.guard } } } }) } },
+  unit: { get: { useQuery: () => ({ data: undefined }) } },
 } }))
 vi.mock('@/src/components/ds/toast', () => {
   const show = (n: (typeof shown)[number]) => shown.push(n)

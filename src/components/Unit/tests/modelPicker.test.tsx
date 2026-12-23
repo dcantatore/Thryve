@@ -185,6 +185,16 @@ describe('Settings › Unit › Gardyn model', () => {
     expect((state.setModel[0] as { other: { cameras: unknown[] } }).other.cameras).toEqual([])
   })
 
+  it('waits for the page\'s unsaved changes, which setting the model would drop', async () => {
+    render(<ModelRow unsaved />)
+    expect(button('Use this model').disabled).toBe(true)
+    expect(screen.getByTestId('model-unsaved').textContent).toMatch(/^Save your other changes first\./)
+    cleanup()
+    render(<ModelRow />)
+    expect(button('Use this model').disabled).toBe(false)
+    expect(screen.queryByTestId('model-unsaved')).toBeNull()
+  })
+
   it('says why a model was refused, and keeps the pick', async () => {
     state.fail = 'Studio 2.0 has 16 pods, and pods 18 and 22 still hold something. Empty them on the Grow page first.'
     render(<ModelRow />)

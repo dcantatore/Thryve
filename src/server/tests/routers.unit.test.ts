@@ -114,10 +114,42 @@ describe('unit router', () => {
     vi.spyOn(hal, 'setUnitModel').mockResolvedValueOnce({ requestId: 'r', ok: false, detail: 'the upper camera is taking a photo; try again in a moment' })
     await expect(c.unit.setModel({ model: 'studio_2' })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED', message: 'the upper camera is taking a photo; try again in a moment' })
     vi.spyOn(hal, 'setUnitModel').mockRejectedValueOnce(new Error('hald did not answer the model request within 10000 ms'))
-    await expect(c.unit.setModel({ model: 'studio_2' })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', message: expect.stringContaining('hald did not answer the model request') })
+    await expect(c.unit.setModel({ model: 'studio_2' })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', message: 'The hardware daemon didn\'t confirm the model (hald did not answer the model request within 10000 ms). Try again.' })
     expect(store.pods.list()).toHaveLength(30)
     expect(store.settings.get().unitLayout).toBeNull()
     expect(mutations()).toEqual([])
+  })
+
+  it('a pod planted while hald was being asked is still never dropped: the answer is the same refusal', async () => {
+    const { c, hal, store } = setup()
+    const ask = hal.setUnitModel.bind(hal)
+    vi.spyOn(hal, 'setUnitModel').mockImplementationOnce(async (model, cameras) => {
+      const verdict = await ask(model, cameras)
+      store.pods.update(20, { plant: 'Basil', status: 'seeded' }, 't')
+      return verdict
+    })
+    await expect(c.unit.setModel({ model: 'studio_2' })).rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('pod 20 still holds something') })
+    expect(store.pods.list()).toHaveLength(30)
+    expect(store.pods.list()[19]).toMatchObject({ slot: 20, plant: 'Basil' })
+    // hald has the model by now; emptying the pod and asking again finishes core's half.
+    expect(hal.snapshot().system?.unitModel?.selected).toBe('studio_2')
+    store.pods.update(20, { plant: null, status: 'empty' }, 't')
+    expect((await c.unit.setModel({ model: 'studio_2' })).layout.pods).toBe(16)
+  })
+
+  it('a camera rotated another way moves the pod boxes too, though it sees the same pods', async () => {
+    const { c, store, mutations } = setup()
+    const other = { cameras: [{ name: 'upper' as const, rotate: 0 as const }], pods: 12, columns: 2, tankCapacityL: 10, waterFullCm: 4, waterEmptyCm: 18 }
+    await c.unit.setModel({ model: 'other', other })
+    const boxes = { upper: { 3: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } } }
+    store.settings.update({ podRegions: boxes })
+    // Nothing about the cameras changes: the boxes stay.
+    await c.unit.setModel({ model: 'other', other: { ...other, tankCapacityL: 11 } })
+    expect(store.settings.get().podRegions).toEqual(boxes)
+    const before = mutations().length
+    await c.unit.setModel({ model: 'other', other: { ...other, cameras: [{ name: 'upper', rotate: 90 }] } })
+    expect(store.settings.get().podRegions).toBeNull()
+    expect(mutations().slice(before)).toContain('regions')
   })
 
   it('going back to a Home gives the tower its 30 pods and second camera again', async () => {

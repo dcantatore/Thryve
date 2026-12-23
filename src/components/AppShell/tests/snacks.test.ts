@@ -61,6 +61,9 @@ describe('alertSnack', () => {
   it('says the outputs are off on an over-temperature trip', () => {
     expect(alertSnack({ id: 1, kind: 'over_temp', detail: 'pcb 71.2 °C' })).toMatchObject({ title: 'Outputs off: board over temperature', detail: 'pcb 71.2 °C', urgent: true, view: { to: '/sensors' } })
     expect(alertSnack({ id: 1, kind: 'over_temp', detail: '' })?.detail).toBeUndefined()
+    // A camera alert names the pods that camera sees on this unit: a Home's half, or all of a Studio's 16.
+    expect(alertSnack({ id: 1, kind: 'camera_missing', detail: 'upper camera returned 0 bytes' })?.detail).toBe('Returned 0 bytes on the last capture. Pods 1–15 have no new photos.')
+    expect(alertSnack({ id: 1, kind: 'camera_missing', detail: 'upper camera returned 0 bytes' }, true, { columns: 2, pods: { upper: [1, 16] } })?.detail).toBe('Returned 0 bytes on the last capture. Pods 1–16 have no new photos.')
   })
 
   it('names other alerts as Alerts does, quiet on Alerts', () => {

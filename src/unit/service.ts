@@ -11,7 +11,7 @@ import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { CameraName, CameraRotation, UnitModel, type CameraSetup, type SystemInfo } from '../hardware/contract'
 import type { Context } from '../server/context'
-import { podHolds, podsAwaited, type DeviceSettings, type Store } from '../store/types'
+import { podHolds, podsAwaited, PodsInUse, type DeviceSettings, type Store } from '../store/types'
 import { CAMERAS } from '../vision/regions'
 import { layoutOf, storeLayout, type UnitLayout } from './layout'
 import { MAX_COLUMNS, MAX_PODS, OTHER_NAME, UNIT_PROFILES, unitProfile } from './models'
@@ -133,20 +133,30 @@ export async function setUnitModel(ctx: Context, input: z.infer<typeof SetUnitMo
   // Read before hald is asked: its answer arrives after the new `system`, which core's layout may already have followed.
   const before = storeLayout(store)
   const camerasBefore = ctx.hal.snapshot().system?.caps.cameras ?? []
+  const rotationBefore = rotations(ctx.hal.snapshot().system?.unitModel?.cameras)
   let verdict
   try {
     verdict = await ctx.hal.setUnitModel(input.model, preset ? undefined : target.cameras)
   }
   catch (e) {
-    throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: `The hardware daemon didn't take the model: ${(e as Error).message}`, cause: e })
+    // It may have taken the model and only the answer went missing: asking again is safe, and finishes core's half.
+    throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: `The hardware daemon didn't confirm the model (${(e as Error).message}). Try again.`, cause: e })
   }
   if (!verdict.ok) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: verdict.detail })
 
   const ts = (ctx.now?.() ?? new Date()).toISOString()
-  store.pods.resize(target.pods, ts)
+  try {
+    store.pods.resize(target.pods, ts)
+  }
+  catch (e) {
+    // A pod was planted, or a seedling aimed at one, while hald was being asked. hald has the model; core's half waits for the pod to be freed.
+    if (e instanceof PodsInUse) throw new TRPCError({ code: 'CONFLICT', message: inTheWay(store, name, target.pods) ?? e.message })
+    throw e
+  }
   const cameras = camerasNow(ctx.hal.snapshot().system) ?? target.cameras.map(c => c.name)
   const unitLayout = { columns: target.columns, cameras }
-  const boxesMoved = !sameLayout(before, layoutOf(target.pods, unitLayout))
+  // Boxes are placed on the frame as it is saved, so a camera rotated another way moves them too.
+  const boxesMoved = !sameLayout(before, layoutOf(target.pods, unitLayout)) || (rotationBefore !== null && rotationBefore !== rotations(target.cameras))
   store.settings.update({
     unitLayout,
     ...(!preset || input.tank ? { tankCapacityL: target.tankCapacityL, waterFullCm: target.waterFullCm, waterEmptyCm: target.waterEmptyCm } : null),
@@ -162,6 +172,11 @@ export async function setUnitModel(ctx: Context, input: z.infer<typeof SetUnitMo
     await ctx.homekit?.rebuild().catch(() => undefined)
   }
   return unitView(ctx)
+}
+
+/** "upper:90,lower:0", to tell whether any camera's rotation changed; null when hald reported none. */
+function rotations(cameras: CameraSetup[] | undefined): string | null {
+  return cameras ? [...cameras].sort((a, b) => a.name.localeCompare(b.name)).map(c => `${c.name}:${c.rotate}`).join() : null
 }
 
 function camerasNow(system: SystemInfo | null): CameraSetup['name'][] | null {

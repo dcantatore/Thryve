@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast, type ToastNotice } from '@/src/components/ds/toast'
 import type { CoreEvent } from '@/src/lib/eventBus'
 import { lowStopsPump } from '@/src/lib/waterLow'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { trpc } from '@/src/utils/trpc'
 import { followSnack, newAlertSnacks, pumpWatch, repeatFilter, type Snack } from './snacks'
 
@@ -43,6 +44,8 @@ export function useSnackbars(): (e: CoreEvent) => void {
   const system = trpc.system.info.useQuery()
   const lowStops = lowStopsPump(system.data?.system?.limits)
   const last = useRef<ReadonlyArray<{ id: number }> | undefined>(undefined)
+  // A camera alert names the pods that camera sees on this unit.
+  const { views } = useUnitLayout()
 
   const emit = useCallback((s: Snack | null) => {
     const notice = s && present(s, here.current, to => void navigate({ to }))
@@ -51,9 +54,9 @@ export function useSnackbars(): (e: CoreEvent) => void {
 
   useEffect(() => {
     if (!open.data) return
-    for (const s of newAlertSnacks(last.current, open.data, lowStops).filter(news)) emit(s)
+    for (const s of newAlertSnacks(last.current, open.data, lowStops, views).filter(news)) emit(s)
     last.current = open.data
-  }, [open.data, emit, lowStops, news])
+  }, [open.data, emit, lowStops, news, views])
 
   return useCallback((e: CoreEvent) => emit(followSnack(e) ?? pump(e)), [emit, pump])
 }
