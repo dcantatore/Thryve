@@ -176,14 +176,19 @@ impl ChoiceFile {
         }
     }
 
-    /// Atomic write (tmp + rename), like the state file.
+    /// Atomic write (tmp + rename), like the state file, and synced to the
+    /// card before it returns. Unlike the state file this is written once and
+    /// not again, so a power cut straight after the owner picks must not lose it.
     pub fn save(&self, choice: &Choice) -> std::io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
+        use std::io::Write;
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(choice)?)?;
-        std::fs::rename(&tmp, &self.path)
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&serde_json::to_vec_pretty(choice)?)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, &self.path)?;
+        std::fs::File::open(dir)?.sync_all()
     }
 }
 

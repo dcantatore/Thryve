@@ -402,6 +402,7 @@ async fn main() -> anyhow::Result<()> {
         cameras: live_cameras.clone(),
         factory: Some(built.camera_factory),
         health: camera_health.clone(),
+        given_up: Default::default(),
     });
 
     let (inbound_tx, inbound_rx) = std::sync::mpsc::channel::<Inbound>();

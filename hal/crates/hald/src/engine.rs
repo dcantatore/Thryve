@@ -437,6 +437,18 @@ pub struct UnitSetup {
     /// None where cameras can't be rebuilt; the model then can't be changed.
     pub factory: Option<Box<dyn CameraFactory>>,
     pub health: CameraHealth,
+    /// Cameras a model took away. A failure of one that was already on its way
+    /// to the engine when it went is about nothing any more.
+    pub given_up: std::collections::BTreeSet<String>,
+}
+
+impl UnitSetup {
+    /// Whether a camera result names, or lists among its failures, a camera the unit gave up.
+    fn is_about_a_camera_given_up(&self, name: &str, detail: &str) -> bool {
+        self.given_up
+            .iter()
+            .any(|gone| name == format!("{gone} camera") || detail.contains(&format!("; {gone} camera: ")))
+    }
 }
 
 impl Engine {
@@ -747,6 +759,12 @@ impl Engine {
                     ButtonPress::Setup => {}
                 }
             }
+            // What the cameras look like without it was already worked out when it went.
+            Inbound::CameraResult {
+                ref name,
+                ok: false,
+                ref detail,
+            } if self.unit_setup.is_about_a_camera_given_up(name, detail) => {}
             Inbound::CameraResult { name, ok, detail } => {
                 let kind = AlertKind::CameraMissing;
                 let prev = self.alerts.get(&kind).map(|a| a.active).unwrap_or(false);
@@ -1789,6 +1807,8 @@ impl Engine {
         // now gone can't report after this.
         let recovered = self.unit_setup.health.forget(&gone);
         drop(live);
+        self.unit_setup.given_up.retain(|name| !names.contains(name));
+        self.unit_setup.given_up.extend(gone);
 
         let was = self.system.unit_model.take();
         self.system.unit_model = Some(UnitModelInfo {
@@ -4356,6 +4376,7 @@ mod tests {
             cameras: cameras.clone(),
             factory: Some(Box::new(TurnedCameras(built.clone()))),
             health: health.clone(),
+            given_up: Default::default(),
         });
         UnitRig {
             rig: Rig {
@@ -4583,6 +4604,44 @@ mod tests {
         assert_eq!(
             (alert["active"].as_bool(), alert["detail"].as_str()),
             (Some(true), Some("upper camera: torn"))
+        );
+        let _ = std::fs::remove_dir_all(&r.rig.dir);
+    }
+
+    #[test]
+    fn a_failure_already_on_its_way_from_a_camera_given_up_raises_nothing() {
+        let mut r = unit_rig("unit-stale", stock_cameras());
+        r.rig.engine.boot(r.rig.now);
+        let failed = |name: &str, detail: &str| Inbound::CameraResult {
+            name: format!("{name} camera"),
+            ok: false,
+            detail: detail.into(),
+        };
+        // The lower camera's failure was queued behind the model that takes it away.
+        r.set(UnitModel::Studio2, None);
+        let out = r.rig.engine.handle(failed("lower", "no such device"), r.rig.now);
+        assert!(out.is_empty(), "{:?}", topics_of(&out));
+        let missing = |e: &Engine| e.alerts.get(&AlertKind::CameraMissing).is_some_and(|a| a.active);
+        assert!(!missing(&r.rig.engine));
+        // So was one that lists it beside a camera the unit keeps.
+        let out = r
+            .rig
+            .engine
+            .handle(failed("upper", "torn; lower camera: no such device"), r.rig.now);
+        assert!(out.is_empty(), "{:?}", topics_of(&out));
+        // A failure of the camera it keeps still counts.
+        let out = r.rig.engine.handle(failed("upper", "torn"), r.rig.now);
+        assert_eq!(payload(&out, "seedypod/u1/alert/camera_missing")["active"], true);
+
+        // Back as a Home, the lower camera is the unit's again, and its failures count again.
+        r.set(UnitModel::Home3, None);
+        let out = r
+            .rig
+            .engine
+            .handle(failed("lower", "no such device; upper camera: torn"), r.rig.now);
+        assert_eq!(
+            payload(&out, "seedypod/u1/alert/camera_missing")["detail"],
+            "lower camera: no such device; upper camera: torn"
         );
         let _ = std::fs::remove_dir_all(&r.rig.dir);
     }
