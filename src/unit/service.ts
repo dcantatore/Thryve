@@ -130,6 +130,8 @@ export async function setUnitModel(ctx: Context, input: z.infer<typeof SetUnitMo
   const blocked = inTheWay(store, name, target.pods)
   if (blocked) throw new TRPCError({ code: 'CONFLICT', message: blocked })
 
+  // Read before hald is asked: its answer arrives after the new `system`, which core's layout may already have followed.
+  const before = storeLayout(store)
   const camerasBefore = ctx.hal.snapshot().system?.caps.cameras ?? []
   let verdict
   try {
@@ -140,7 +142,6 @@ export async function setUnitModel(ctx: Context, input: z.infer<typeof SetUnitMo
   }
   if (!verdict.ok) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: verdict.detail })
 
-  const before = storeLayout(store)
   const ts = (ctx.now?.() ?? new Date()).toISOString()
   store.pods.resize(target.pods, ts)
   const cameras = camerasNow(ctx.hal.snapshot().system) ?? target.cameras.map(c => c.name)

@@ -61,6 +61,18 @@ describe('PodCodeService (#224)', () => {
     expect(store.podCodes.boxes()[0]?.reads).toBe(2)
   })
 
+  it('on a unit set up as a Studio reads its one camera over all 16 pods, and asks nothing of a camera it lacks', async () => {
+    const reader = vi.fn<CodeReader>(async () => codes({ 16: 'o|hh' }))
+    const { store, captures, log, svc } = rig(reader)
+    store.pods.resize(16, '2026-12-01T00:00:00Z')
+    store.settings.update({ unitLayout: { columns: 2, cameras: ['upper'] } })
+    expect(await svc.readAll()).toEqual([{ camera: 'upper', ts: '2026-11-11T21:00:00.000Z', read: 1, error: null }])
+    expect(captures.capturePodId.mock.calls).toEqual([['upper']])
+    expect(Object.keys(reader.mock.calls[0]?.[1] ?? {}).map(Number)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1))
+    expect(log).not.toHaveBeenCalled()
+    expect(store.podCodes.reads().map(r => [r.slot, r.camera])).toEqual([[16, 'upper']])
+  })
+
   it('uses the owner\'s calibrated boxes', async () => {
     const reader = vi.fn<CodeReader>(async () => codes({}))
     const { store, svc } = rig(reader)

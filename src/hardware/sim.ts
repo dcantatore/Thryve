@@ -118,7 +118,7 @@ export class SimHal implements HalClient {
     }
     if (opts.seedRun) this.lastRun = this.recordRun(new Date(this.now().getTime() - 6 * 3600_000), 600, 'deadline', null, this.limits.pumpMaxDuty)
     if (!opts.noUnitModel) {
-      this.system.unitModel = { selected: null, suggested: 'home_3', suggestedWhy: 'the simulator', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] }
+      this.system.unitModel = { selected: null, suggested: 'home_3', suggestedWhy: 'simulated hardware', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] }
       if (opts.unitModel && opts.unitModel !== 'other') this.applyUnitModel(opts.unitModel, unitProfile(opts.unitModel)?.cameras ?? [])
     }
     const tickMs = opts.tickMs ?? 1000

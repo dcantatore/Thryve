@@ -325,7 +325,7 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|| "gardyn".into());
     // The simulator has no bus to look at: it is a Home 3.0, as its model string says.
     let suggestion = if cli.sim {
-        Some((hal_core::UnitModel::Home3, "the simulator"))
+        Some((hal_core::UnitModel::Home3, "simulated hardware"))
     } else {
         unit::suggest(
             built.air,

@@ -121,11 +121,16 @@ export class PodCodeService {
     return { camera, ts: still.ts, read: reads.filter(r => r.code).length, error: null }
   }
 
-  /** Both cameras, one after the other; a failure on one leaves the other's reads. Concurrent calls share one run. */
+  /**
+   * Every camera that has pods to see, one after the other (both on a Home, a Studio's one);
+   * a failure on one leaves the other's reads. Concurrent calls share one run.
+   */
   readAll(): Promise<ReadResult[]> {
     this.running ??= (async () => {
       const out: ReadResult[] = []
+      const views = storeViews(this.o.store)
       for (const camera of CAMERAS) {
+        if (!views.pods[camera]) continue
         try {
           out.push(await this.readCamera(camera))
         }
