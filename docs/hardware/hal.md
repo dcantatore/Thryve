@@ -384,6 +384,11 @@ the camera sits straight on `1-1` (seen on a Studio 2.0, stock profile `hw_gm20`
 camera `0c45:6366`), and it is pinned as `upper`. A Home's cameras are both behind
 the hub, so a camera on `1-1` is never the survivor of a pair.
 
+That pin is the one pin hald doesn't keep. A camera plugged straight into a Home's
+Pi, with the hub bypassed, gets it too. Once a camera shows up behind a hub, the
+port holds the hub, so the pin names nothing: it is dropped, and the cameras behind
+the hub are named as if it had never been made.
+
 Without a `[[camera]]` in `hal.toml`, hald still lists both cameras, and core keeps
 a `camera_missing` alert up for a `lower` that isn't there. On a one-camera unit,
 list the one camera. hald then reports only that camera (`caps.cameras`), and the

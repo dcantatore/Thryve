@@ -151,7 +151,17 @@ pub fn parse_rules(text: &str) -> Vec<(String, String)> {
 /// any other port it could be either one, and a wrong name would stick. The
 /// Pi's own port counts as one: a one-camera unit (a Studio) has no hub, and
 /// its camera is `upper`.
+///
+/// The one pin that isn't kept is a pin for the Pi's own port once a camera is
+/// behind a hub ([`outgrown`]). The cameras there are then named as if it had
+/// never been made.
 pub fn plan(existing: &[(String, String)], found: &[Detected]) -> Option<Vec<(String, String)>> {
+    let kept: Vec<_> = existing
+        .iter()
+        .filter(|(_, port)| !outgrown(port, found))
+        .cloned()
+        .collect();
+    let existing = kept.as_slice();
     if existing.is_empty() && found.len() < NAMES.len() {
         let lone = found.first()?;
         let (name, port) = STOCK_CAMERA_PORTS
@@ -171,6 +181,20 @@ pub fn plan(existing: &[(String, String)], found: &[Detected]) -> Option<Vec<(St
         .map(|(name, d)| ((*name).to_owned(), d.port.clone()));
     let all: Vec<_> = existing.iter().cloned().chain(added).collect();
     (all.len() > existing.len()).then_some(all)
+}
+
+/// Whether `port` is the Pi's own port while a camera sits behind a hub on it.
+/// One device fills that port, a camera or a hub, never both. So the pin was
+/// made while a camera was plugged straight in, and it names nothing now. Kept,
+/// it would hold its name back from the cameras behind the hub, and the name
+/// left over would go to the wrong one of them.
+fn outgrown(port: &str, found: &[Detected]) -> bool {
+    let (_, own) = HUBLESS_CAMERA_PORT;
+    let Some((device, _)) = own.split_once(':') else {
+        return false;
+    };
+    let behind = format!("{device}.");
+    port == own && found.iter().any(|d| d.port.starts_with(&behind))
 }
 
 /// Pin whichever cameras are on the bus now, then let `reload` make udev act on
@@ -496,6 +520,65 @@ mod tests {
         let said = sync(&root, Path::new("/dev"), &path, || panic!("no reload")).unwrap();
         assert_eq!(said, "camera names already pinned");
         assert!(check("upper", VIDEO0).is_ok());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_pin_for_the_pis_own_port_goes_once_a_camera_is_behind_a_hub() {
+        let (_, own) = HUBLESS_CAMERA_PORT;
+        // Made on a Home with the hub bypassed: one camera straight into the Pi.
+        let stale = pins(&[("upper", own)]);
+        // The hub is back with both cameras: they are named as if it had never
+        // been made. Kept, it would leave `lower` for the upper camera's port.
+        let both = detected(&["1-1.3:1.0", "1-1.4:1.0"]);
+        assert_eq!(
+            plan(&stale, &both),
+            Some(pins(&[("upper", "1-1.3:1.0"), ("lower", "1-1.4:1.0")]))
+        );
+        // Only the lower camera came back: it is `lower`, by its stock port.
+        assert_eq!(
+            plan(&stale, &detected(&["1-1.4:1.0"])),
+            Some(pins(&[("lower", "1-1.4:1.0")]))
+        );
+        // A pin beside it for a port behind the hub is kept.
+        assert_eq!(
+            plan(&pins(&[("upper", own), ("lower", "1-1.3:1.0")]), &both),
+            Some(pins(&[("lower", "1-1.3:1.0"), ("upper", "1-1.4:1.0")]))
+        );
+        // Nothing is behind a hub: the pin stands, camera there or unplugged.
+        assert_eq!(plan(&stale, &[]), None);
+        assert_eq!(plan(&stale, &detected(&[own])), None);
+        // The fallback numbers go by the new names at once, before the rules are rewritten.
+        let up = nodes(&[(VIDEO0, "1-1.3:1.0"), (VIDEO2, "1-1.4:1.0")]);
+        assert!(fallback_is("upper", Path::new(VIDEO0), &up, &stale));
+        assert!(fallback_is("lower", Path::new(VIDEO2), &up, &stale));
+        assert!(!fallback_is("lower", Path::new(VIDEO0), &up, &stale));
+    }
+
+    #[test]
+    fn sync_replaces_a_pin_for_the_pis_own_port_when_the_cameras_are_behind_a_hub() {
+        let root = fake_sysfs("sync-outgrown");
+        let path = root.join("70-seedypod-cameras.rules");
+        std::fs::write(&path, rules(&pins(&[("upper", HUBLESS_CAMERA_PORT.1)]))).unwrap();
+        let mut reloads = 0;
+        let said = sync(&root, Path::new("/dev"), &path, || {
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            said,
+            "camera names pinned: upper = port 1-1.2:1.0, lower = port 1-1.3:1.0"
+        );
+        assert_eq!(reloads, 1);
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            parse_rules(&written),
+            pins(&[("upper", "1-1.2:1.0"), ("lower", "1-1.3:1.0")])
+        );
+
+        let said = sync(&root, Path::new("/dev"), &path, || panic!("no reload")).unwrap();
+        assert_eq!(said, "camera names already pinned");
         let _ = std::fs::remove_dir_all(root);
     }
 
