@@ -1,5 +1,5 @@
 import type { SensorQuality } from './quality'
-import type { ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, ButtonPress, CalibrationCommand, CalibrationResult, DeviceInventory, DeviceResult, Limits, PumpGuardCommand, PumpRun, Reading, SensorId, SystemInfo } from './contract'
+import type { ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, ButtonPress, CalibrationCommand, CalibrationResult, CameraSetup, DeviceInventory, DeviceResult, Limits, PumpGuardCommand, PumpRun, Reading, SensorId, SystemInfo, UnitModel, UnitModelResult } from './contract'
 
 export interface HalSnapshot {
   system: SystemInfo | null
@@ -49,6 +49,13 @@ export interface HalClient {
    * reports. Nothing here can turn the guard off.
    */
   setPumpGuard(cmd: PumpGuardCommand): Promise<Limits>
+  /**
+   * Set the unit up as a Gardyn model: hald keeps the choice and swaps its
+   * cameras to match. `cameras` goes with `other` and only with it. Resolves
+   * with hald's verdict (ok or the refusal); the new `system` is in the
+   * snapshot by then.
+   */
+  setUnitModel(model: UnitModel, cameras?: CameraSetup[]): Promise<UnitModelResult>
   captureStill(camera: 'upper' | 'lower'): Promise<Uint8Array>
   /**
    * A still at the sensor's full size (2592×1944), where the yCube dot codes

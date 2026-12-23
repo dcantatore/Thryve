@@ -15,7 +15,7 @@
  * guards read the unit's own sensors.
  */
 import type { EventBus } from '../lib/eventBus'
-import type { ActuatorCommand, ActuatorId, ActuatorState, AlertKind, CalibrationCommand, CalibrationResult, DeviceResult, Limits, PumpGuardCommand, Reading, SensorId, SystemInfo } from './contract'
+import type { ActuatorCommand, ActuatorId, ActuatorState, AlertKind, CalibrationCommand, CalibrationResult, CameraSetup, DeviceResult, Limits, PumpGuardCommand, Reading, SensorId, SystemInfo, UnitModel, UnitModelResult } from './contract'
 import type { HalClient, HalEvent, HalSnapshot, Unsubscribe } from './types'
 
 /** How often a source is taken to read when it doesn't say. */
@@ -139,6 +139,10 @@ export class ExternalHal implements HalClient {
 
   setPumpGuard(cmd: PumpGuardCommand): Promise<Limits> {
     return this.inner.setPumpGuard(cmd)
+  }
+
+  setUnitModel(model: UnitModel, cameras?: CameraSetup[]): Promise<UnitModelResult> {
+    return this.inner.setUnitModel(model, cameras)
   }
 
   captureStill(camera: 'upper' | 'lower'): Promise<Uint8Array> {

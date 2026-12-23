@@ -8,8 +8,8 @@
  * The MQTT connection is injected behind a tiny interface so tests drive it
  * without a broker; production passes an `mqtt.js` client.
  */
-import type { AlertKind, CalibrationCommand, Limits } from './contract'
-import { ActuatorCommand, ActuatorId, ActuatorState, Alert, ButtonPress, CalibrationCommand as CalibrationCommandSchema, CalibrationResult, DeviceInventory, DeviceResult, PumpGuardCommand, PumpRun, Reading, SensorId, SystemInfo, topics } from './contract'
+import type { AlertKind, CalibrationCommand, CameraSetup, Limits, UnitModel } from './contract'
+import { ActuatorCommand, ActuatorId, ActuatorState, Alert, ButtonPress, CalibrationCommand as CalibrationCommandSchema, CalibrationResult, DeviceInventory, DeviceResult, PumpGuardCommand, PumpRun, Reading, SensorId, SystemInfo, topics, UnitModelCommand, UnitModelResult } from './contract'
 import type { HalClient, HalEvent, HalSnapshot, Unsubscribe } from './types'
 import { QualityTracker } from './quality'
 import { HalRefused } from './sim'
@@ -45,6 +45,7 @@ export class MqttHalClient implements HalClient {
   private readonly quality = new QualityTracker()
   private readonly pending = new Map<ActuatorId, { resolve: (s: ActuatorState) => void, reject: (e: Error) => void, timer: ReturnType<typeof setTimeout> }>()
   private readonly pendingDevices = new Map<string, { resolve: (r: DeviceResult) => void, reject: (e: Error) => void, timer: ReturnType<typeof setTimeout> }>()
+  private readonly pendingUnit = new Map<string, { resolve: (r: UnitModelResult) => void, reject: (e: Error) => void, timer: ReturnType<typeof setTimeout> }>()
   private readonly pendingCal = new Map<SensorId, { point: CalibrationCommand['point'], resolve: (r: CalibrationResult) => void, reject: (e: Error) => void, timer: ReturnType<typeof setTimeout> }>()
   private readonly u: string
   private readonly timeoutMs: number
@@ -59,7 +60,7 @@ export class MqttHalClient implements HalClient {
     this.timeoutMs = o.commandTimeoutMs ?? 5000
     this.fetchImpl = o.fetchImpl ?? fetch
     const p = topics.prefix(this.u)
-    const subscribe = () => o.mqtt.subscribe([`${p}/availability`, `${p}/system`, `${p}/sensor/+`, `${p}/sensor/+/calibration`, `${p}/actuator/+/state`, `${p}/alert/+`, `${p}/event/button`, `${p}/devices`, `${p}/devices/result`, `${p}/pump/run`])
+    const subscribe = () => o.mqtt.subscribe([`${p}/availability`, `${p}/system`, `${p}/sensor/+`, `${p}/sensor/+/calibration`, `${p}/actuator/+/state`, `${p}/alert/+`, `${p}/event/button`, `${p}/devices`, `${p}/devices/result`, `${p}/pump/run`, `${p}/unit/model/result`])
     // Re-subscribe on every reconnect, and now if the caller handed us a client that is already connected.
     o.mqtt.on('connect', subscribe)
     if (o.mqtt.connected) subscribe()
@@ -139,6 +140,23 @@ export class MqttHalClient implements HalClient {
     })
   }
 
+  setUnitModel(model: UnitModel, cameras?: CameraSetup[]): Promise<UnitModelResult> {
+    const requestId = `model-${model}-${Math.random().toString(36).slice(2, 8)}`
+    if (this.snap.system?.unitModel === undefined) {
+      return Promise.resolve({ requestId, ok: false, detail: 'this hald can\'t be set up as a model; update it' })
+    }
+    const cmd = UnitModelCommand.parse({ requestId, model, ...(cameras ? { cameras } : null) })
+    const timeoutMs = this.o.devicesTimeoutMs ?? 10_000
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingUnit.delete(requestId)
+        reject(new Error(`hald did not answer the model request within ${timeoutMs} ms`))
+      }, timeoutMs)
+      this.pendingUnit.set(requestId, { resolve, reject, timer })
+      this.o.mqtt.publish(topics.unitModelSet(this.u), JSON.stringify(cmd), { qos: 1 })
+    })
+  }
+
   /**
    * Resolves with the limits hald republishes once it has the change. An older
    * hald can't take what it doesn't report: the grace, or the cutoff and guard.
@@ -203,13 +221,14 @@ export class MqttHalClient implements HalClient {
   }
 
   async close(): Promise<void> {
-    for (const p of [...this.pending.values(), ...this.pendingCal.values(), ...this.pendingDevices.values()]) {
+    for (const p of [...this.pending.values(), ...this.pendingCal.values(), ...this.pendingDevices.values(), ...this.pendingUnit.values()]) {
       clearTimeout(p.timer)
       p.reject(new Error('client closed'))
     }
     this.pending.clear()
     this.pendingCal.clear()
     this.pendingDevices.clear()
+    this.pendingUnit.clear()
     this.o.mqtt.end()
     this.listeners.clear()
   }
@@ -281,6 +300,16 @@ export class MqttHalClient implements HalClient {
         if (p) {
           clearTimeout(p.timer)
           this.pendingDevices.delete(result.requestId)
+          p.resolve(result)
+        }
+        return
+      }
+      if (rel === 'unit/model/result') {
+        const result = UnitModelResult.parse(JSON.parse(payload))
+        const p = this.pendingUnit.get(result.requestId)
+        if (p) {
+          clearTimeout(p.timer)
+          this.pendingUnit.delete(result.requestId)
           p.resolve(result)
         }
         return

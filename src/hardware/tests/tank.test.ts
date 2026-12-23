@@ -28,6 +28,7 @@ function hald(snap: Partial<HalSnapshot> = {}) {
     addSensor: vi.fn(async () => ({ ok: true })),
     removeSensor: vi.fn(async () => ({ ok: true })),
     setPumpGuard: vi.fn(async () => ({ pumpDryGraceMs: 1000 })),
+    setUnitModel: vi.fn(async () => ({ requestId: 'r1', ok: true, detail: '' })),
     captureStill: vi.fn(async () => new Uint8Array([1])),
   } as unknown as HalClient
   const send = (e: HalEvent) => {
@@ -163,6 +164,8 @@ describe('TankHal', () => {
     await hal.removeSensor('ezo_ph', 99)
     expect(inner.removeSensor).toHaveBeenCalledWith('ezo_ph', 99)
     expect(await hal.setPumpGuard({ dryGraceMs: 1000 })).toEqual({ pumpDryGraceMs: 1000 })
+    expect(await hal.setUnitModel('other', [{ name: 'upper', rotate: 90 }])).toEqual({ requestId: 'r1', ok: true, detail: '' })
+    expect(inner.setUnitModel).toHaveBeenCalledWith('other', [{ name: 'upper', rotate: 90 }])
     expect(await hal.captureStill('upper')).toEqual(new Uint8Array([1]))
     // Only what the hardware client has.
     expect(hal.captureFull).toBeUndefined()

@@ -278,7 +278,73 @@ pub struct SystemInfo {
     pub board: Option<String>,
     pub hal_version: String,
     pub caps: Caps,
+    /// The Gardyn model this unit is set up as; absent from a hald older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_model: Option<UnitModelInfo>,
     pub limits: Limits,
+}
+
+/// The Gardyn models a unit can be set up as. A model stands for its cameras
+/// and how far each one's stills are turned; `Other` names them itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitModel {
+    #[serde(rename = "home_1_2")]
+    Home12,
+    #[serde(rename = "home_3")]
+    Home3,
+    #[serde(rename = "home_4")]
+    Home4,
+    #[serde(rename = "studio_1")]
+    Studio1,
+    #[serde(rename = "studio_2")]
+    Studio2,
+    #[serde(rename = "other")]
+    Other,
+}
+
+/// One camera of a unit's setup: its name, and the degrees its stills are
+/// turned clockwise (0, 90, 180 or 270).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraSetup {
+    pub name: String,
+    #[serde(default)]
+    pub rotate: u16,
+}
+
+/// `system.unitModel`: the model the owner chose, the one the hardware looks
+/// like, and the cameras in effect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitModelInfo {
+    /// None until the owner chooses: the cameras are then hal.toml's.
+    pub selected: Option<UnitModel>,
+    /// None when hald can't tell.
+    pub suggested: Option<UnitModel>,
+    /// What the suggestion goes by, for the app to show.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub suggested_why: String,
+    pub cameras: Vec<CameraSetup>,
+}
+
+/// `unit/model/set`: set the unit up as a model. `cameras` goes with `other`
+/// and only with it; every other model brings its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnitModelCommand {
+    pub request_id: String,
+    pub model: UnitModel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cameras: Option<Vec<CameraSetup>>,
+}
+
+/// `unit/model/result`, matched by `requestId`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitModelResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub detail: String,
 }
 
 /// Which calibration point a probe should store. Atlas EZO naming: pH uses
@@ -491,6 +557,12 @@ pub mod topics {
     }
     pub fn pump_run(unit: &str) -> String {
         format!("{}/pump/run", prefix(unit))
+    }
+    pub fn unit_model_set(unit: &str) -> String {
+        format!("{}/unit/model/set", prefix(unit))
+    }
+    pub fn unit_model_result(unit: &str) -> String {
+        format!("{}/unit/model/result", prefix(unit))
     }
 }
 
@@ -770,5 +842,70 @@ mod fixture_tests {
         let cr: CalibrationResult = serde_json::from_str(&fixture("calibration_result")).unwrap();
         assert!(cr.ok);
         assert_eq!(cr.points, Some(1));
+    }
+
+    #[test]
+    fn the_unit_model_fixtures_parse_and_round_trip() {
+        let golden = |name: &str| serde_json::from_str::<serde_json::Value>(&fixture(name)).unwrap();
+        let s: SystemInfo = serde_json::from_str(&fixture("system")).unwrap();
+        let unit = s.unit_model.clone().expect("the model block");
+        assert_eq!(
+            (unit.selected, unit.suggested),
+            (Some(UnitModel::Home3), Some(UnitModel::Home3))
+        );
+        assert_eq!(
+            unit.cameras,
+            ["upper", "lower"].map(|name| CameraSetup {
+                name: name.into(),
+                rotate: 0
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["unitModel"],
+            golden("system")["unitModel"]
+        );
+
+        // Before the owner has chosen: nothing selected, the suggestion and today's cameras.
+        let unchosen: SystemInfo = serde_json::from_str(&fixture("system_unit_unchosen")).unwrap();
+        let unit = unchosen.unit_model.clone().expect("the model block");
+        assert_eq!((unit.selected, unit.suggested), (None, Some(UnitModel::Studio2)));
+        assert_eq!(unit.cameras[0].rotate, 90);
+        assert_eq!(
+            serde_json::to_value(&unchosen).unwrap()["unitModel"],
+            golden("system_unit_unchosen")["unitModel"]
+        );
+
+        // An older hald has no such block, and none is written for it.
+        let old: SystemInfo = serde_json::from_str(&fixture("system_without_board")).unwrap();
+        assert_eq!(old.unit_model, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("unitModel"));
+
+        let cmd: UnitModelCommand = serde_json::from_str(&fixture("unit_model_command")).unwrap();
+        assert_eq!(cmd.model, UnitModel::Other);
+        assert_eq!(cmd.cameras.as_deref().map(<[_]>::len), Some(1));
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), golden("unit_model_command"));
+        let res: UnitModelResult = serde_json::from_str(&fixture("unit_model_result")).unwrap();
+        assert!(!res.ok);
+        assert_eq!(serde_json::to_value(&res).unwrap(), golden("unit_model_result"));
+    }
+
+    #[test]
+    fn every_unit_model_has_the_name_the_app_sends() {
+        for (model, name) in [
+            (UnitModel::Home12, "home_1_2"),
+            (UnitModel::Home3, "home_3"),
+            (UnitModel::Home4, "home_4"),
+            (UnitModel::Studio1, "studio_1"),
+            (UnitModel::Studio2, "studio_2"),
+            (UnitModel::Other, "other"),
+        ] {
+            assert_eq!(serde_json::to_value(model).unwrap(), name);
+            assert_eq!(serde_json::from_value::<UnitModel>(name.into()).unwrap(), model);
+        }
+        assert!(serde_json::from_str::<UnitModelCommand>(r#"{"requestId":"r","model":"home_9"}"#).is_err());
+        assert!(
+            serde_json::from_str::<UnitModelCommand>(r#"{"requestId":"r","model":"home_3","pods":30}"#)
+                .is_err()
+        );
     }
 }

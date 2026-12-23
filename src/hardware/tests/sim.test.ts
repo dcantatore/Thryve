@@ -107,3 +107,58 @@ describe('SimHal sensor inventory (mirror of hald devices/set)', () => {
   })
 })
 
+describe('SimHal unit model (mirror of hald\'s unit/model/set)', () => {
+  it('starts with no model chosen, a Home 3.0 suggested and both cameras', () => {
+    const h = sim()
+    expect(h.snapshot().system?.unitModel).toEqual({ selected: null, suggested: 'home_3', suggestedWhy: 'the simulator', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] })
+    expect(h.snapshot().system?.caps.cameras).toEqual(['upper', 'lower'])
+  })
+
+  it('set up as a Studio it has one camera on its side, and says so', async () => {
+    const h = sim()
+    const seen: unknown[] = []
+    h.subscribe(e => e.type === 'system' && seen.push(e.system.unitModel?.selected))
+    expect(await h.setUnitModel('studio_2')).toMatchObject({ ok: true, detail: '' })
+    expect(h.snapshot().system?.caps.cameras).toEqual(['upper'])
+    expect(h.snapshot().system?.unitModel).toMatchObject({ selected: 'studio_2', suggested: 'home_3', cameras: [{ name: 'upper', rotate: 90 }] })
+    expect(seen).toEqual(['studio_2'])
+    // And back: both cameras, neither turned.
+    await h.setUnitModel('home_4')
+    expect(h.snapshot().system?.caps.cameras).toEqual(['upper', 'lower'])
+    expect(h.snapshot().system?.unitModel?.cameras).toEqual([{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }])
+  })
+
+  it('other takes the cameras it names, upper first, or none', async () => {
+    const h = sim()
+    expect(await h.setUnitModel('other', [{ name: 'lower', rotate: 180 }, { name: 'upper', rotate: 90 }])).toMatchObject({ ok: true })
+    expect(h.snapshot().system?.unitModel).toMatchObject({ selected: 'other', cameras: [{ name: 'upper', rotate: 90 }, { name: 'lower', rotate: 180 }] })
+    expect(await h.setUnitModel('other', [])).toMatchObject({ ok: true })
+    expect(h.snapshot().system?.caps.cameras).toEqual([])
+  })
+
+  it('refuses what hald refuses, in the same words, and changes nothing', async () => {
+    const h = sim()
+    const cases: Array<[ReturnType<SimHal['setUnitModel']>, string]> = [
+      [h.setUnitModel('studio_2', [{ name: 'upper', rotate: 0 }]), 'only "other" names its cameras'],
+      [h.setUnitModel('other'), '"other" needs its cameras named'],
+      [h.setUnitModel('other', [{ name: 'upper', rotate: 0 }, { name: 'upper', rotate: 90 }]), 'named twice'],
+      [h.setUnitModel('other', [{ name: 'upper', rotate: 45 as 90 }]), 'rotate must be 0, 90, 180 or 270'],
+    ]
+    for (const [p, why] of cases) {
+      const r = await p
+      expect(r.ok, why).toBe(false)
+      expect(r.detail).toContain(why)
+    }
+    expect(h.snapshot().system?.unitModel?.selected).toBeNull()
+    expect(h.snapshot().system?.caps.cameras).toEqual(['upper', 'lower'])
+  })
+
+  it('an older hald has no model to set, and one set up earlier says which', async () => {
+    const old = new SimHal({ tickMs: 0, noUnitModel: true })
+    expect(old.snapshot().system?.unitModel).toBeUndefined()
+    expect(await old.setUnitModel('studio_2')).toMatchObject({ ok: false, detail: 'this hald can\'t be set up as a model; update it' })
+    const studio = new SimHal({ tickMs: 0, unitModel: 'studio_2' })
+    expect(studio.snapshot().system?.unitModel?.selected).toBe('studio_2')
+    expect(studio.snapshot().system?.caps.cameras).toEqual(['upper'])
+  })
+})

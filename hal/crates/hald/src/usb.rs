@@ -573,6 +573,15 @@ impl Watch {
         }
     }
 
+    /// The unit has no cameras any more, so an empty bus is no fault: clear what was raised.
+    pub fn stand_down(&mut self) -> Option<Inbound> {
+        std::mem::take(&mut self.raised).then(|| Inbound::CameraResult {
+            name: "USB hub".into(),
+            ok: true,
+            detail: String::new(),
+        })
+    }
+
     /// While the bus is empty this repeats, so a camera's own failure doesn't bury the cause.
     pub fn tick(&mut self, state: &BusState, uptime: Duration, reboots: u32) -> Option<Inbound> {
         // A hub that turns up after `--usb-recover` has exited was still seen, so the
@@ -1481,6 +1490,26 @@ mod tests {
         assert!(watch
             .tick(&BusState::Populated, Duration::from_secs(220), 0)
             .is_none());
+    }
+
+    #[test]
+    fn a_unit_with_no_cameras_clears_what_an_empty_bus_raised() {
+        let empty = BusState::Empty(Bus {
+            root_hub: Some("usb1".into()),
+            controller: "20980000.usb".into(),
+        });
+        let mut watch = Watch::new(&cfg(), PathBuf::from("/nonexistent"));
+        // Nothing raised, nothing to clear.
+        assert!(watch.stand_down().is_none());
+        failed(watch.tick(&empty, Duration::from_secs(600), 0));
+        assert!(matches!(
+            watch.stand_down(),
+            Some(Inbound::CameraResult { ok: true, .. })
+        ));
+        // Once: it isn't said again every tick.
+        assert!(watch.stand_down().is_none());
+        // Cameras again, the bus still empty: it is raised again.
+        failed(watch.tick(&empty, Duration::from_secs(630), 0));
     }
 
     #[test]

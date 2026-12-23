@@ -9,7 +9,8 @@
  */
 import kindsFixture from '../../hal/contract/fixtures/device_kinds.json'
 import { CONTRACT_VERSION, DeviceKindInfo } from './contract'
-import type { ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, ButtonPress, CalibrationCommand, CalibrationResult, DeviceEntry, DeviceInventory, DeviceResult, DryGuard, PumpGuardCommand, PumpRun, Reading, SensorId, SystemInfo } from './contract'
+import { unitProfile } from '../unit/models'
+import type { ActuatorCommand, ActuatorId, ActuatorState, Alert, AlertKind, ButtonPress, CalibrationCommand, CalibrationResult, CameraName, CameraSetup, DeviceEntry, DeviceInventory, DeviceResult, DryGuard, PumpGuardCommand, PumpRun, Reading, SensorId, SystemInfo, UnitModel, UnitModelResult } from './contract'
 import type { HalClient, HalEvent, HalSnapshot, Unsubscribe } from './types'
 
 export interface SimHalOptions {
@@ -23,7 +24,14 @@ export interface SimHalOptions {
   limits?: Partial<SystemInfo['limits']>
   /** Start with a recorded run, as a unit that has watered before has (the dev server and the demo). */
   seedRun?: boolean
+  /** The model already chosen, as on a unit set up earlier; unset, none is. */
+  unitModel?: UnitModel
+  /** An older hald, which reports no model and can't be given one. */
+  noUnitModel?: boolean
 }
+
+const CAMERA_ORDER: CameraName[] = ['upper', 'lower']
+const ROTATIONS = [0, 90, 180, 270]
 
 /** A stock hal.toml: both guards asked, but no current cutoff yet, so hald guards on the tank level alone. */
 const DEFAULT_LIMITS: SystemInfo['limits'] = { pumpMaxRunS: 900, pumpMaxDuty: 100, waterLowCm: 16, pumpDryGuard: 'level', pumpDryGuardAsked: 'both', pumpDryGuardWhy: 'tank level only: no pump current cutoff yet', pumpDryGuardApp: true, pumpDryCurrentA: null, pumpDryCurrentMinA: 0.1, pumpDryCurrentMaxA: 3, pumpDryGraceMs: 3000, pumpDryGraceMinMs: 300, pumpDryGraceMaxMs: 5000, waterLowMinCm: 8, waterLowMaxCm: 19, waterLowHoldMs: 0, waterLowHoldMinMs: 0, waterLowHoldMaxMs: 60_000, pumpBrownoutV: 10.8, pumpBrownoutMs: 300, pumpBrownoutPi: false }
@@ -109,6 +117,10 @@ export class SimHal implements HalClient {
       limits: this.limits,
     }
     if (opts.seedRun) this.lastRun = this.recordRun(new Date(this.now().getTime() - 6 * 3600_000), 600, 'deadline', null, this.limits.pumpMaxDuty)
+    if (!opts.noUnitModel) {
+      this.system.unitModel = { selected: null, suggested: 'home_3', suggestedWhy: 'the simulator', cameras: [{ name: 'upper', rotate: 0 }, { name: 'lower', rotate: 0 }] }
+      if (opts.unitModel && opts.unitModel !== 'other') this.applyUnitModel(opts.unitModel, unitProfile(opts.unitModel)?.cameras ?? [])
+    }
     const tickMs = opts.tickMs ?? 1000
     if (tickMs > 0) {
       this.timer = setInterval(() => this.tick(this.timeScale), tickMs)
@@ -263,6 +275,31 @@ export class SimHal implements HalClient {
       this.emit({ type: 'alert', alert: cleared })
     }
     this.emit({ type: 'actuator', id: 'pump', state: this.pumpState() })
+  }
+
+  /** Same rules and messages as hald's `unit/model/set`. */
+  async setUnitModel(model: UnitModel, cameras?: CameraSetup[]): Promise<UnitModelResult> {
+    const requestId = `model-${model}`
+    const refuse = (detail: string): UnitModelResult => ({ requestId, ok: false, detail })
+    if (!this.system.unitModel) return refuse('this hald can\'t be set up as a model; update it')
+    const preset = unitProfile(model)
+    if (preset && cameras) return refuse('only "other" names its cameras; every other model brings its own')
+    if (!preset && !cameras) return refuse('"other" needs its cameras named')
+    const named = cameras ?? []
+    for (const [i, c] of named.entries()) {
+      if (!CAMERA_ORDER.includes(c.name)) return refuse(`camera "${c.name}": a camera is "upper" or "lower"`)
+      if (named.slice(0, i).some(b => b.name === c.name)) return refuse(`camera "${c.name}" named twice`)
+      if (!ROTATIONS.includes(c.rotate)) return refuse(`camera "${c.name}": rotate must be 0, 90, 180 or 270`)
+    }
+    this.applyUnitModel(model, preset ? preset.cameras : CAMERA_ORDER.flatMap(n => named.filter(c => c.name === n)))
+    this.emit({ type: 'system', system: this.system })
+    return { requestId, ok: true, detail: '' }
+  }
+
+  private applyUnitModel(model: UnitModel, cameras: CameraSetup[]): void {
+    const was = this.system.unitModel
+    this.system.unitModel = { selected: model, suggested: was?.suggested ?? null, suggestedWhy: was?.suggestedWhy ?? '', cameras: cameras.map(c => ({ ...c })) }
+    this.system.caps = { ...this.system.caps, cameras: cameras.map(c => c.name) }
   }
 
   async captureStill(camera: 'upper' | 'lower'): Promise<Uint8Array> {

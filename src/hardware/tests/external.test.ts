@@ -58,6 +58,11 @@ describe('ExternalHal', () => {
     expect(await hal.captureStill('upper')).toEqual(await sim.captureStill('upper'))
     expect(await hal.captureFull?.('lower')).toEqual(await sim.captureFull('lower'))
     expect((await hal.setPumpGuard({ dryGraceMs: 1000 })).pumpDryGraceMs).toBe(1000)
+    // A model set here is set on the unit, and its cameras are the ones read back.
+    expect(await hal.setUnitModel('studio_2')).toMatchObject({ ok: true })
+    expect(hal.snapshot().system?.unitModel?.selected).toBe('studio_2')
+    expect(hal.snapshot().system?.caps.cameras).toEqual(['upper'])
+    expect(await hal.setUnitModel('home_3')).toMatchObject({ ok: true })
     // An unsubscribed listener hears no more.
     const late: HalEvent[] = []
     const off = hal.subscribe(e => late.push(e))

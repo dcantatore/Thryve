@@ -1,0 +1,19 @@
+{
+  "contract": 1,
+  "unitId": "gardyn-c9c3d8e1",
+  "model": "gardyn 3.0",
+  "board": "Raspberry Pi Zero W Rev 1.1",
+  "halVersion": "0.1.0",
+  "caps": {
+    "sensors": ["air_temp", "humidity", "pcb_temp", "water_distance", "water_level_pct", "pump_v", "pump_a", "pump_w"],
+    "actuators": ["light", "pump"],
+    "cameras": ["upper"]
+  },
+  "unitModel": {
+    "selected": null,
+    "suggested": "studio_2",
+    "suggestedWhy": "one camera on the Pi's own USB port, with no hub",
+    "cameras": [{ "name": "upper", "rotate": 90 }]
+  },
+  "limits": { "pumpMaxRunS": 900, "pumpMaxDuty": 100, "waterLowCm": 16 }
+}

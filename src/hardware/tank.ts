@@ -11,7 +11,7 @@
  * (`water_low_cm`), never by the percentage.
  */
 import type { EventBus } from '../lib/eventBus'
-import type { ActuatorCommand, ActuatorId, ActuatorState, AlertKind, CalibrationCommand, CalibrationResult, DeviceResult, Limits, PumpGuardCommand, PumpRun, Reading, SensorId } from './contract'
+import type { ActuatorCommand, ActuatorId, ActuatorState, AlertKind, CalibrationCommand, CalibrationResult, CameraSetup, DeviceResult, Limits, PumpGuardCommand, PumpRun, Reading, SensorId, UnitModel, UnitModelResult } from './contract'
 import type { HalClient, HalEvent, HalSnapshot, Unsubscribe } from './types'
 
 export interface TankDistances {
@@ -88,6 +88,10 @@ export class TankHal implements HalClient {
 
   setPumpGuard(cmd: PumpGuardCommand): Promise<Limits> {
     return this.inner.setPumpGuard(cmd)
+  }
+
+  setUnitModel(model: UnitModel, cameras?: CameraSetup[]): Promise<UnitModelResult> {
+    return this.inner.setUnitModel(model, cameras)
   }
 
   captureStill(camera: 'upper' | 'lower'): Promise<Uint8Array> {

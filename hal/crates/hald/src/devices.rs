@@ -13,8 +13,9 @@ use hal_core::{ActuatorId, BinarySensor, ButtonPress, SensorId};
 #[cfg(feature = "hardware")]
 use tracing::{info, warn};
 
-use crate::config::{Config, SensorEntry};
+use crate::config::{CameraEntry, Config, SensorEntry};
 use crate::http::SharedCamera;
+use crate::unit::Air;
 
 pub struct Built {
     pub registry: Registry,
@@ -25,12 +26,74 @@ pub struct Built {
     pub world: Option<hal_sim::Shared>,
     /// Model inferred from which air sensor answered.
     pub detected_model: Option<String>,
+    /// The air sensor that answered, which dates the unit (`unit::suggest`).
+    pub air: Option<Air>,
+    /// Builds the cameras again when the unit's model changes.
+    pub camera_factory: Box<dyn CameraFactory>,
     /// Set to stop driver threads (button poller) on shutdown.
     pub stop: Arc<AtomicBool>,
     /// Builds drivers for sensors added at runtime (same bus / world as above).
     pub factory: Box<dyn crate::kinds::SensorFactory>,
     /// Each configured sensor entry and why it failed, if it did.
     pub status: Vec<(SensorEntry, Option<String>)>,
+}
+
+/// Builds a camera from its entry: at boot, and again when the app sets the
+/// unit up as another model.
+pub trait CameraFactory: Send {
+    fn build(&self, entry: &CameraEntry) -> Box<dyn hal_core::Camera>;
+}
+
+pub struct SimCameras;
+
+impl CameraFactory for SimCameras {
+    fn build(&self, entry: &CameraEntry) -> Box<dyn hal_core::Camera> {
+        Box::new(hal_sim::SimCamera::new(&entry.name))
+    }
+}
+
+#[cfg(feature = "hardware")]
+pub struct UvcCameras {
+    scratch: std::path::PathBuf,
+}
+
+#[cfg(feature = "hardware")]
+impl CameraFactory for UvcCameras {
+    fn build(&self, c: &CameraEntry) -> Box<dyn hal_core::Camera> {
+        let mut ucfg = hal_drivers::uvc::UvcConfig::new(c.device.clone());
+        ucfg.fallback = c.fallback.clone();
+        ucfg.resolution = c.resolution.clone();
+        ucfg.palette = c.palette.clone();
+        ucfg.skip_frames = c.skip_frames;
+        ucfg.attempts = c.capture_attempts;
+        ucfg.retry_delay = std::time::Duration::from_millis(c.capture_retry_ms);
+        ucfg.attempt_timeout = std::time::Duration::from_secs(c.capture_timeout_s);
+        ucfg.inspect_frames = c.inspect_frames;
+        ucfg.full_resolution = c.full_resolution.clone();
+        ucfg.full_attempt_timeout = std::time::Duration::from_secs(c.full_capture_timeout_s);
+        ucfg.rotate = c.rotate;
+        let name = c.name.clone();
+        Box::new(
+            hal_drivers::uvc::UvcCamera::new(
+                &c.name,
+                ucfg,
+                hal_drivers::uvc::ProcessRunner,
+                self.scratch.clone(),
+            )
+            .with_fallback_check(move |node| crate::cameras::check_fallback(&name, node)),
+        )
+    }
+}
+
+/// One camera per entry, by name.
+pub fn build_cameras(factory: &dyn CameraFactory, entries: &[CameraEntry]) -> BTreeMap<String, SharedCamera> {
+    entries
+        .iter()
+        .map(|c| {
+            let cam: SharedCamera = Arc::new(Mutex::new(factory.build(c)));
+            (c.name.clone(), cam)
+        })
+        .collect()
 }
 
 /// Which contract sensor ids a kind provides (used by the simulator and by
@@ -76,14 +139,7 @@ pub fn build_sim(cfg: &Config) -> Built {
     for id in actuators {
         registry.add_actuator(Box::new(hal_sim::SimActuator::new(id, world.clone())));
     }
-    let cameras = cfg
-        .camera
-        .iter()
-        .map(|c| {
-            let cam: SharedCamera = Arc::new(Mutex::new(Box::new(hal_sim::SimCamera::new(&c.name))));
-            (c.name.clone(), cam)
-        })
-        .collect();
+    let cameras = build_cameras(&SimCameras, &cfg.camera);
     Built {
         registry,
         cameras,
@@ -91,6 +147,8 @@ pub fn build_sim(cfg: &Config) -> Built {
         button: None,
         world: Some(world.clone()),
         detected_model: Some("gardyn 3.0 (sim)".into()),
+        air: Some(Air::Dht20),
+        camera_factory: Box::new(SimCameras),
         stop: Arc::new(AtomicBool::new(false)),
         factory: Box::new(crate::kinds::SimFactory(world)),
         status: cfg.sensors().into_iter().map(|s| (s, None)).collect(),
@@ -114,6 +172,7 @@ pub fn build_hardware(cfg: &Config) -> anyhow::Result<Built> {
     let mut registry = Registry::default();
     let mut over_temp: Option<Box<dyn BinarySensor>> = None;
     let mut detected_model = None;
+    let mut air = None;
     let mut i2c: Option<RppalI2c> = None;
     let bus = |i2c: &mut Option<RppalI2c>| -> anyhow::Result<RppalI2c> {
         if i2c.is_none() {
@@ -152,6 +211,7 @@ pub fn build_hardware(cfg: &Config) -> anyhow::Result<Built> {
                     let mut d = hal_drivers::dht20::Dht20::new(bus(&mut i2c)?, StdDelay, addr(&s)?);
                     probe_multi(&mut d, &s)?;
                     detected_model.get_or_insert_with(|| "gardyn 3.0".to_owned());
+                    air.get_or_insert(Air::Dht20);
                     for f in split_multi(Box::new(d), cache) {
                         registry.add_sensor(f);
                     }
@@ -160,6 +220,7 @@ pub fn build_hardware(cfg: &Config) -> anyhow::Result<Built> {
                     let mut d = hal_drivers::am2320::Am2320::new(bus(&mut i2c)?, StdDelay, addr(&s)?);
                     probe_multi(&mut d, &s)?;
                     detected_model.get_or_insert_with(|| "gardyn 1.0/2.0".to_owned());
+                    air.get_or_insert(Air::Am2320);
                     for f in split_multi(Box::new(d), cache) {
                         registry.add_sensor(f);
                     }
@@ -291,35 +352,10 @@ pub fn build_hardware(cfg: &Config) -> anyhow::Result<Built> {
         }
     }
 
-    let scratch = std::env::temp_dir();
-    let cameras = cfg
-        .camera
-        .iter()
-        .map(|c| {
-            let mut ucfg = hal_drivers::uvc::UvcConfig::new(c.device.clone());
-            ucfg.fallback = c.fallback.clone();
-            ucfg.resolution = c.resolution.clone();
-            ucfg.palette = c.palette.clone();
-            ucfg.skip_frames = c.skip_frames;
-            ucfg.attempts = c.capture_attempts;
-            ucfg.retry_delay = std::time::Duration::from_millis(c.capture_retry_ms);
-            ucfg.attempt_timeout = std::time::Duration::from_secs(c.capture_timeout_s);
-            ucfg.inspect_frames = c.inspect_frames;
-            ucfg.full_resolution = c.full_resolution.clone();
-            ucfg.full_attempt_timeout = std::time::Duration::from_secs(c.full_capture_timeout_s);
-            ucfg.rotate = c.rotate;
-            let name = c.name.clone();
-            let camera = hal_drivers::uvc::UvcCamera::new(
-                &c.name,
-                ucfg,
-                hal_drivers::uvc::ProcessRunner,
-                scratch.clone(),
-            )
-            .with_fallback_check(move |node| crate::cameras::check_fallback(&name, node));
-            let cam: SharedCamera = Arc::new(Mutex::new(Box::new(camera)));
-            (c.name.clone(), cam)
-        })
-        .collect();
+    let camera_factory = UvcCameras {
+        scratch: std::env::temp_dir(),
+    };
+    let cameras = build_cameras(&camera_factory, &cfg.camera);
 
     Ok(Built {
         registry,
@@ -328,6 +364,8 @@ pub fn build_hardware(cfg: &Config) -> anyhow::Result<Built> {
         button,
         world: None,
         detected_model,
+        air,
+        camera_factory: Box::new(camera_factory),
         stop,
         factory: Box::new(crate::kinds::HwFactory {
             bus: cfg.i2c.bus,

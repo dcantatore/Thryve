@@ -145,6 +145,51 @@ export const PumpRun = z.object({
 export type PumpRun = z.infer<typeof PumpRun>
 export type PumpGuardCommand = z.infer<typeof PumpGuardCommand>
 
+/**
+ * The Gardyn models a unit can be set up as. A model stands for its cameras and
+ * how far each one's stills are turned; `other` names them itself.
+ */
+export const UnitModel = z.enum(['home_1_2', 'home_3', 'home_4', 'studio_1', 'studio_2', 'other'])
+export type UnitModel = z.infer<typeof UnitModel>
+
+export const CameraName = z.enum(['upper', 'lower'])
+export type CameraName = z.infer<typeof CameraName>
+
+/** The degrees a camera's stills are turned clockwise. */
+export const CameraRotation = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
+export type CameraRotation = z.infer<typeof CameraRotation>
+
+export const CameraSetup = z.object({ name: CameraName, rotate: CameraRotation.default(0) }).strict()
+export type CameraSetup = z.infer<typeof CameraSetup>
+
+/** `system.unitModel`: the model the owner chose, the one the hardware looks like, and the cameras in effect. */
+export const UnitModelInfo = z.object({
+  /** Null until the owner chooses: the cameras are then hal.toml's. */
+  selected: UnitModel.nullable(),
+  /** Null when hald can't tell. */
+  suggested: UnitModel.nullable(),
+  /** What the suggestion goes by. */
+  suggestedWhy: z.string().default(''),
+  cameras: z.array(CameraSetup),
+})
+export type UnitModelInfo = z.infer<typeof UnitModelInfo>
+
+/** `unit/model/set`. `cameras` goes with `other` and only with it; every other model brings its own. */
+export const UnitModelCommand = z.object({
+  requestId: z.string(),
+  model: UnitModel,
+  cameras: z.array(CameraSetup).max(2).optional(),
+}).strict()
+export type UnitModelCommand = z.infer<typeof UnitModelCommand>
+
+/** `unit/model/result`, matched by `requestId`. */
+export const UnitModelResult = z.object({
+  requestId: z.string(),
+  ok: z.boolean(),
+  detail: z.string(),
+})
+export type UnitModelResult = z.infer<typeof UnitModelResult>
+
 export const SystemInfo = z.object({
   contract: z.literal(CONTRACT_VERSION),
   unitId: z.string(),
@@ -155,8 +200,10 @@ export const SystemInfo = z.object({
   caps: z.object({
     sensors: z.array(SensorId),
     actuators: z.array(ActuatorId),
-    cameras: z.array(z.enum(['upper', 'lower'])),
+    cameras: z.array(CameraName),
   }),
+  /** The Gardyn model this unit is set up as; absent from a hald older than this field. */
+  unitModel: UnitModelInfo.optional(),
   limits: Limits,
 })
 export type SystemInfo = z.infer<typeof SystemInfo>
@@ -274,4 +321,6 @@ export const topics = {
   alertAck: (u: string, kind: AlertKind) => `${topics.prefix(u)}/alert/${kind}/ack`,
   pumpGuardSet: (u: string) => `${topics.prefix(u)}/pump/guard/set`,
   pumpRun: (u: string) => `${topics.prefix(u)}/pump/run`,
+  unitModelSet: (u: string) => `${topics.prefix(u)}/unit/model/set`,
+  unitModelResult: (u: string) => `${topics.prefix(u)}/unit/model/result`,
 } as const

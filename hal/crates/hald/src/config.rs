@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use hal_core::{DoseLimits, DryGuard, PumpLimits};
+use hal_core::{DoseLimits, DryGuard, PumpLimits, UnitModel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,7 +225,27 @@ pub const HUBLESS_CAMERA_PORT: (&str, &str) = ("upper", "1-1:1.0");
 /// The turns `fswebcam --rotate` takes.
 pub const CAMERA_ROTATIONS: [u16; 4] = [0, 90, 180, 270];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The names a camera can have, and the node each falls back to before its
+/// udev name exists.
+pub const CAMERA_NAMES: [(&str, &str); 2] = [("upper", "/dev/video0"), ("lower", "/dev/video2")];
+
+/// The cameras each Gardyn model has, and the degrees its stills are turned:
+/// a Home has one on each light bar, a Studio a single one mounted on its
+/// side. The stock firmware's profiles for the Home 3.0, Home 4.0, Studio 1.0
+/// and Studio 2.0 (`hw_gh30`, `hw_gh40`, `hw_gm10`, `hw_gm20`) share every pin,
+/// address and limit, so a model changes nothing else. `Other` has no entry:
+/// its cameras are named by whoever picks it.
+pub fn unit_cameras(model: UnitModel) -> Option<&'static [(&'static str, u16)]> {
+    const HOME: &[(&str, u16)] = &[("upper", 0), ("lower", 0)];
+    const STUDIO: &[(&str, u16)] = &[("upper", 90)];
+    match model {
+        UnitModel::Home12 | UnitModel::Home3 | UnitModel::Home4 => Some(HOME),
+        UnitModel::Studio1 | UnitModel::Studio2 => Some(STUDIO),
+        UnitModel::Other => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraEntry {
     pub name: String,
@@ -298,7 +318,8 @@ fn default_full_capture_timeout_s() -> u64 {
 }
 
 impl CameraEntry {
-    fn stock(name: &str, fallback: &str) -> Self {
+    /// A camera with every setting at its default, under its udev name.
+    pub fn stock(name: &str, fallback: &str) -> Self {
         Self {
             name: name.into(),
             device: format!("/dev/seedypod/camera-{name}").into(),
@@ -390,8 +411,8 @@ impl Default for Config {
             usb_recovery: UsbRecovery::default(),
             mdns: true,
             camera: vec![
-                CameraEntry::stock("upper", "/dev/video0"),
-                CameraEntry::stock("lower", "/dev/video2"),
+                CameraEntry::stock(CAMERA_NAMES[0].0, CAMERA_NAMES[0].1),
+                CameraEntry::stock(CAMERA_NAMES[1].0, CAMERA_NAMES[1].1),
             ],
             sensor: Vec::new(),
             actuator: Vec::new(),
