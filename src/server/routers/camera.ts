@@ -50,7 +50,7 @@ export const cameraRouter = router({
         return { camera: still.camera, ts: still.ts, bytes: still.bytes, url: `/api/camera/${still.camera}/podid.jpg` }
       }
       catch (e) {
-        throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: (e as Error).message })
+        throw refused(e)
       }
     }),
   restart: publicProcedure

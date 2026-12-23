@@ -192,7 +192,7 @@ describe('CaptureService', () => {
     }
     const svc = new CaptureService({ hal, store, sink: new MemorySink(), minBytes: 1024 })
     const detail = () => store.alerts.list({ activeOnly: true }).find(a => a.kind === 'camera_missing')?.detail
-    return { store, svc, asked, detail }
+    return { store, hal, svc, asked, detail }
   }
 
   it('takes both cameras, upper first, on a two-camera unit and before hald has reported', async () => {
@@ -239,6 +239,18 @@ describe('CaptureService', () => {
     await svc.captureAll()
     expect(asked).toEqual(['upper', 'lower', 'upper'])
     expect(detail()).toBeUndefined()
+  })
+
+  it('refuses a pod-ID still of a camera the unit lacks before hald is asked, and takes its own camera\'s', async () => {
+    const { hal, svc, detail } = unit(() => ['upper'])
+    const full = vi.fn(async () => frame(8192))
+    hal.captureFull = full
+    await expect(svc.capturePodId('lower')).rejects.toBeInstanceOf(NoSuchCamera)
+    expect(full).not.toHaveBeenCalled()
+    expect(await svc.podId('lower')).toBeNull()
+    expect(detail()).toBeUndefined()
+    expect((await svc.capturePodId('upper')).still).toMatchObject({ camera: 'upper', bytes: 8192 })
+    expect(full).toHaveBeenCalledTimes(1)
   })
 
   it('takes a full-size pod-ID still beside the regular stills, never as one of them (#224)', async () => {

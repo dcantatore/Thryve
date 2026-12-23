@@ -109,6 +109,11 @@ export class CaptureService {
     return this.o.hal.snapshot().system?.caps.cameras ?? BOTH
   }
 
+  /** Refuses a camera the unit doesn't have before hald is asked. There is no camera to have failed, so nothing is alerted on. */
+  private mustHave(camera: Cam): void {
+    if (!this.cameras().includes(camera)) throw new NoSuchCamera(camera)
+  }
+
   /** What this capture says about the link. `good` is a frame hald was happy with. */
   private noteLink(camera: Cam, good: boolean, ts: string): void {
     this.link.record(camera, this.o.hal.damagedFrames?.(camera) ?? 0, good, ts)
@@ -137,8 +142,7 @@ export class CaptureService {
   }
 
   async capture(camera: Cam): Promise<Capture> {
-    // Not a failure of the camera: there is none, so there is nothing to alert on.
-    if (!this.cameras().includes(camera)) throw new NoSuchCamera(camera)
+    this.mustHave(camera)
     let bytes: Uint8Array
     try {
       bytes = await this.o.hal.captureStill(camera)
@@ -178,9 +182,11 @@ export class CaptureService {
    * A full-size still for reading the pods' dot codes (#224). It is not a
    * capture: it isn't listed, scored, pruned with them or counted by the link
    * watch, and a failure raises no alert. Only the latest per camera is kept,
-   * overwritten each time.
+   * overwritten each time. A camera the unit doesn't have is refused as it is
+   * for a regular still.
    */
   async capturePodId(camera: Cam): Promise<{ still: PodIdStill, bytes: Uint8Array }> {
+    this.mustHave(camera)
     if (!this.o.hal.captureFull) throw new Error('this hardware has no full-size stills')
     const bytes = await this.o.hal.captureFull(camera)
     if (bytes.byteLength < this.minBytes || !isWholeJpeg(bytes)) throw new Error(`${camera} camera returned no usable full-size image`)

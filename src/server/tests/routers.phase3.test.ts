@@ -95,6 +95,7 @@ describe('phase 3 routers', () => {
     }
     // For good: there is no such camera, so trying again can't help.
     await expect(c.camera.capture({ camera: 'lower' })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this unit has no lower camera' })
+    await expect(c.camera.capturePodId({ camera: 'lower' })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this unit has no lower camera' })
     // Its own camera failing is still worth another try.
     await expect(c.camera.capture({ camera: 'upper' })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
   })
