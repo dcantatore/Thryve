@@ -141,6 +141,30 @@ describe('CamerasPage', () => {
     await vi.waitFor(() => expect(capture.calls).toEqual([{ camera: 'upper' }]))
   })
 
+  it('says so when the unit has no cameras, and only then', () => {
+    data.set('alerts', [])
+    render(<CamerasPage />)
+    // hald hasn't reported: both cameras, and nothing about there being none.
+    expect(screen.queryByTestId('no-cameras')).toBeNull()
+    cleanup()
+    data.set('system', { system: { caps: { cameras: ['upper'] } } })
+    render(<CamerasPage />)
+    expect(screen.queryByTestId('no-cameras')).toBeNull()
+    cleanup()
+    data.set('system', { system: { caps: { cameras: [] } } })
+    render(<CamerasPage />)
+    const none = within(screen.getByTestId('no-cameras'))
+    expect(none.getByText('No cameras on this unit')).toBeTruthy()
+    expect(none.getByText(/list it under/)).toBeTruthy()
+    expect(screen.queryByTestId('camera-upper')).toBeNull()
+    expect(screen.queryByTestId('camera-lower')).toBeNull()
+    // Nothing to capture, and old frames aren't counted.
+    expect(screen.getByText('Capture').closest('button')?.disabled).toBe(true)
+    expect(screen.getByText('Timelapse every 60 min · 0 frames in the last 2 days')).toBeTruthy()
+    fireEvent.click(screen.getByText('Capture'))
+    expect(capture.calls).toEqual([])
+  })
+
   it('shows a still taller than it is wide whole, and fills the frame with any other as before', () => {
     data.set('alerts', [])
     render(<CamerasPage />)

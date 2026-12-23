@@ -106,7 +106,21 @@ export function CamerasPage() {
         <Button variant="primary" icon={Aperture} disabled={busy || cams.length === 0} onClick={captureAll}>{busy ? 'Capturing…' : cams.length === 2 ? 'Capture both' : 'Capture'}</Button>
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-5">
+      {cams.length === 0 && (
+        <div className="flex flex-col items-center gap-2.5 rounded-[14px] border border-line bg-surface p-6 text-center text-[13px] text-fg-2" data-testid="no-cameras">
+          <CameraOff size={16} />
+          <div className="font-medium text-fg">No cameras on this unit</div>
+          <p className="max-w-[420px] leading-normal">
+            hald reports none. To add one, list it under
+            {' '}
+            <code className="font-mono text-[12px]">[[camera]]</code>
+            {' '}
+            in hal.toml, then restart hald and core.
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-5 empty:hidden">
         {cams.map(c => (
           <CameraCard
             key={c.camera}
