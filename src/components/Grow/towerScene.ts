@@ -1,6 +1,7 @@
 /**
  * The tower as three.js objects (after sleepypod's bedModel3D): base and tank,
- * the pod columns, a cup and plant per slot, and the two light bars. An
+ * the pod columns, a cup and plant per slot, and the light bars (two on a
+ * Home, one on a Studio). An
  * original, stylized model of the Gardyn's form, not its CAD. Rendering, camera
  * and input live in TowerView3D; this module only builds and updates the scene.
  */
@@ -205,24 +206,28 @@ export function createTower(THREE: Three, podCount: number, palette: TowerPalett
 
   for (const m of [base, lid, tankWindow, water]) m.userData.part = 'tank'
 
-  // Light bars on stalks either side, angled in towards the plants.
+  // Light bars on stalks, their LEDs facing the plants. A Home has one either side, angled in.
+  // A Studio has a single bar, standing in front of the gap between its two columns and facing them.
   const ledMats: T.MeshStandardMaterial[] = []
   const barHeight = columnHeight * 0.92
-  for (const side of [-1, 1]) {
-    const x = side * (baseWidth / 2 + 0.02)
+  const bars = shape.columns >= 3
+    ? [-1, 1].map(side => ({ x: side * (baseWidth / 2 + 0.02), inset: -side * 0.01, turn: side * 0.5, led: { x: -side * 0.0151, z: 0, turn: -side * Math.PI / 2 } }))
+    : [{ x: 0, inset: 0, turn: 0, led: { x: 0, z: -0.0151, turn: Math.PI } }]
+  for (const bar of bars) {
     const stalk = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.008, 0.008, shape.height + 0.06, 12)), trimMat)
-    stalk.position.set(x, (shape.height + 0.06) / 2, 0.16)
+    stalk.position.set(bar.x, (shape.height + 0.06) / 2, 0.16)
     root.add(stalk)
     const housing = new THREE.Mesh(geo(new RoundedBoxGeometry(0.03, barHeight, 0.03, 2, 0.01)), bodyMat)
-    housing.position.set(x - side * 0.01, shape.baseTop + 0.04 + barHeight / 2, 0.16)
-    housing.rotation.y = side * 0.5
+    housing.name = 'light-bar'
+    housing.position.set(bar.x + bar.inset, shape.baseTop + 0.04 + barHeight / 2, 0.16)
+    housing.rotation.y = bar.turn
     housing.castShadow = true
     root.add(housing)
     const ledMat = mat({ color: palette.ledOff, emissive: palette.ledOn, emissiveIntensity: 0 })
     ledMats.push(ledMat)
     const led = new THREE.Mesh(geo(new THREE.PlaneGeometry(0.016, barHeight * 0.96)), ledMat)
-    led.position.set(-side * 0.0151, 0, 0)
-    led.rotation.y = -side * Math.PI / 2
+    led.position.set(bar.led.x, 0, bar.led.z)
+    led.rotation.y = bar.led.turn
     housing.add(led)
     for (const m of [stalk, housing, led]) m.userData.part = 'light'
   }
