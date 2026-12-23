@@ -20,6 +20,8 @@ vi.mock('@/src/utils/trpc', () => ({
   apiBase: () => 'http://unit',
   trpc: {
     useUtils: () => ({ vision: { invalidate } }),
+    // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+    unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
     camera: { list: { useQuery: (input: { camera: string }, opts?: { enabled?: boolean }) => {
       if (opts?.enabled !== false) calls.frames(input)
       return { data: opts?.enabled === false ? undefined : data.get(`frames:${input.camera}`) }

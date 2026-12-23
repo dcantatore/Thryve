@@ -108,7 +108,7 @@ export function createMcpServer(ctx: Context): McpServer {
     })
   })
 
-  server.registerTool('pods', { description: 'The 30 plant pods: slot, plant, planted date, status (empty, seeded, growing, harvest, attention) and notes.', inputSchema: {} }, async () => text(await caller.grow.pods()))
+  server.registerTool('pods', { description: 'The plant pods (30 on a Gardyn Home, 16 on a Studio): slot, plant, planted date, status (empty, seeded, growing, harvest, attention) and notes.', inputSchema: {} }, async () => text(await caller.grow.pods()))
 
   server.registerTool('swap_pods', {
     description: 'Swap what two pods hold — plant, sow date, status, notes and last cut — after the person has moved their yCubes between them. Camera history stays with each pod position. Confirm with the person that they moved the pods first.',

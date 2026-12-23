@@ -230,7 +230,7 @@ export const visionRouter = router({
     .meta({ openapi: { method: 'GET', path: '/vision/pods', tags: ['vision'], summary: 'Per-pod green-area trend from the primary analyser' } })
     .input(z.object({ analyzer: z.string().optional() }).optional())
     .output(z.array(Trend))
-    .query(({ ctx, input }) => podTrends(ctx.store, Math.max(MAX_PODS, ctx.store.pods.list().length), input?.analyzer)),
+    .query(({ ctx, input }) => podTrends(ctx.store, ctx.store.pods.list().length, input?.analyzer)),
   boxesOff: publicProcedure
     .meta({ openapi: { method: 'GET', path: '/vision/boxes-off', tags: ['vision'], summary: 'Pod boxes that look off their pod: a suggestion dismissed on two photos or more this week while the box is still the measured default' } })
     .output(z.array(z.object({ camera: CameraName, slot: z.number(), photos: z.number() })))
@@ -251,7 +251,7 @@ export const visionRouter = router({
     .output(z.array(z.object({ slot: z.number(), points: z.array(z.object({ ts: z.string(), green: z.number() })) })))
     .query(({ ctx, input }) => {
       const analyzer = ctx.store.settings.get().primaryAnalyzer
-      return Array.from({ length: Math.max(MAX_PODS, ctx.store.pods.list().length) }, (_, i) => ({
+      return Array.from({ length: ctx.store.pods.list().length }, (_, i) => ({
         slot: i + 1,
         points: ctx.store.analyses.series({ analyzer, slot: i + 1, metric: 'green_fraction', limit: input?.limit ?? 200 }).map(p => ({ ts: p.ts, green: p.value })),
       })).filter(s => s.points.length > 0)

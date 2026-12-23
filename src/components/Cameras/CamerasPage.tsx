@@ -5,8 +5,10 @@ import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/src/components/ds/core'
 import { Modal } from '@/src/components/ds/feedback'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { fmtStamp, timeAgo } from '@/src/lib/timeAgo'
 import type { AppRouter } from '@/src/server/routers/app'
+import { podsLabel } from '@/src/unit/layout'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import { useTimelapse } from './timelapse'
 
@@ -14,9 +16,9 @@ type Cam = 'upper' | 'lower'
 type Frame = inferRouterOutputs<AppRouter>['camera']['list'][number]
 type Alert = inferRouterOutputs<AppRouter>['alerts']['list'][number]
 
-const CAMS: Record<Cam, { name: string, pods: string }> = {
-  upper: { name: 'Upper', pods: 'pods 1–15' },
-  lower: { name: 'Lower', pods: 'pods 16–30' },
+const CAMS: Record<Cam, { name: string }> = {
+  upper: { name: 'Upper' },
+  lower: { name: 'Lower' },
 }
 const DAY = 86_400_000
 /** The strip groups frames into at most this many bars; the scrubber still reaches every frame. */
@@ -74,6 +76,7 @@ function useCamera(camera: Cam) {
  * Both on a Home; only the ones hald reports on a unit set up with fewer, such as a Studio's one.
  */
 export function CamerasPage() {
+  const unit = useUnitLayout()
   const upper = useCamera('upper')
   const lower = useCamera('lower')
   const settings = trpc.settings.get.useQuery()
@@ -111,11 +114,11 @@ export function CamerasPage() {
           <CameraOff size={16} />
           <div className="font-medium text-fg">No cameras on this unit</div>
           <p className="max-w-[420px] leading-normal">
-            hald reports none. To add one, list it under
+            The hardware daemon reports none. Pick your Gardyn model under
             {' '}
-            <code className="font-mono text-[12px]">[[camera]]</code>
+            <Link to="/settings" hash="unit" className="text-link hover:text-fg">Settings › Unit</Link>
             {' '}
-            in hal.toml, then restart hald and core.
+            to set its cameras up.
           </p>
         </div>
       )}
@@ -128,6 +131,7 @@ export function CamerasPage() {
             frames={c.frames}
             failure={cameraFailure(c.camera, c.frames.at(-1), alerts.data ?? [], c.local)}
             now={now}
+            pods={podsLabel(unit.views.pods[c.camera])}
             pending={c.capture.isPending}
             onCapture={() => c.capture.mutate({ camera: c.camera })}
           />
@@ -144,11 +148,13 @@ export function CamerasPage() {
   )
 }
 
-function CameraCard({ camera, frames, failure, now, pending, onCapture }: {
+function CameraCard({ camera, frames, failure, now, pods, pending, onCapture }: {
   camera: Cam
   frames: Frame[]
   failure: CameraFailure | null
   now: number
+  /** "pods 1–15": the pods this camera sees on this unit. */
+  pods: string
   pending: boolean
   onCapture: () => void
 }) {
@@ -182,7 +188,7 @@ function CameraCard({ camera, frames, failure, now, pending, onCapture }: {
             : <span className="font-mono text-xs text-pod-empty">No frames yet</span>}
         <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-md bg-app/80 px-2 py-1 text-[11px] text-fg">
           <span className={cn('size-1.5 rounded-full', failure ? 'bg-pod-attention' : 'bg-pod-ok')} />
-          {`${cam.name} · ${cam.pods}`}
+          {`${cam.name} · ${pods}`}
         </span>
         {frame && !showFailure && (
           <span className="absolute bottom-3 right-3 flex gap-1.5">

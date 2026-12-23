@@ -21,6 +21,8 @@ vi.mock('@/src/utils/trpc', () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ settings: { invalidate: vi.fn() } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) }, setModel: { useMutation: () => ({ isPending: false, error: null, reset: () => undefined, mutateAsync: async () => undefined }) } },
       settings: { update: mutation('update') },
       backup: { restoreInfo: query('restoreInfo'), list: query('list'), browse: mutation('browse'), restoreFromBucket: mutation('fromBucket') },
     },

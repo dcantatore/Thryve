@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Button, GhostIcon, InlineError } from '@/src/components/ds/core'
 import { Pill, SegmentedControl } from '@/src/components/ds/forms'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { fmtStamp } from '@/src/lib/timeAgo'
 import type { AppRouter } from '@/src/server/routers/app'
 import { POD_LABELS, type PodLabelValue } from '@/src/store/types'
@@ -207,7 +208,11 @@ export function LabelPods({ boxes, onEditBoxes, boxesOff = [] }: {
   const utils = trpc.useUtils()
   const figure = useRef<HTMLElement>(null)
   const [tab, setTab] = useState<Tab>('tag')
-  const [shown, setShown] = useState<Shown>('upper')
+  const [chosen, setShown] = useState<Shown>('upper')
+  // A unit with one camera has no other to switch to.
+  const { views } = useUnitLayout()
+  const unitCameras = (['upper', 'lower'] as const).filter(c => views.pods[c] !== undefined)
+  const shown: Shown = unitCameras.length === 1 && unitCameras[0] ? unitCameras[0] : chosen
   const [index, setIndex] = useState(0)
   // A capture opened from All labels, shown until the grower steps away from it.
   const [opened, setOpened] = useState<string | null>(null)
@@ -359,7 +364,7 @@ export function LabelPods({ boxes, onEditBoxes, boxesOff = [] }: {
           <span className="text-xs text-fg-3">Tag what each pod shows: Empty is capped, Seeded has a yCube with nothing up yet. Labels go in the dataset export, to train a pod model.</span>
         </div>
         <SegmentedControl ariaLabel="Label view" size="sm" options={TABS} value={tab} onChange={setTab} />
-        {tab === 'tag' && (
+        {tab === 'tag' && unitCameras.length !== 1 && (
           <SegmentedControl
             ariaLabel="Label camera"
             size="sm"

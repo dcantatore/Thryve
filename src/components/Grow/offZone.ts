@@ -18,9 +18,12 @@ export interface OffZone {
   text: string
 }
 
-/** Each planted pod outside every zone its plant tolerates, by slot; an empty pod or a plant the catalog doesn't know is left out. */
-export function offZones(pods: { slot: number, status: string, plant?: string | null }[], catalog: Catalog): Map<number, OffZone> {
-  const model = towerModel(pods.length)
+/**
+ * Each planted pod outside every zone its plant tolerates, by slot; an empty pod or a plant the catalog doesn't know is left out.
+ * `columns` is for a tower set up as neither a Home nor a Studio, read against the diagram of the one it is nearer to.
+ */
+export function offZones(pods: { slot: number, status: string, plant?: string | null }[], catalog: Catalog, columns?: number): Map<number, OffZone> {
+  const model = towerModel(pods.length, columns)
   const out = new Map<number, OffZone>()
   for (const pod of pods) {
     const plant = pod.plant && pod.status !== 'empty' ? catalog.find(pod.plant) : undefined

@@ -23,6 +23,8 @@ vi.mock('@/src/utils/trpc', () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ grow: { invalidate: calls.invalidateGrow, pods: { cancel: async () => undefined, getData: () => data.get('pods'), setData: () => undefined } }, protocol: { invalidate: calls.invalidateProtocol } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       grow: {
         current: query('grow'), pods: query('pods'), harvest: query('harvest'), start: mutation('start'), end: mutation('end'), setStage: mutation('setStage'), updatePod: mutation('updatePod'), markHarvested: mutation('markHarvested'),
         swapPods: { useMutation: () => ({ isPending: swap.pending !== null, variables: swap.pending ?? undefined, error: swap.error, mutate: (i: unknown) => calls.swapPods(i) }) },
@@ -109,6 +111,22 @@ describe('Grow', () => {
     expect(slots).toEqual(['1', '4', '7', '10', '13', '16', '19', '22', '25', '28'])
     expect(screen.getByRole('button', { name: /^1 / }).className).toContain('self-end')
     expect(screen.getByRole('button', { name: /^4 / }).className).toContain('self-start')
+  })
+
+  it('splits the towers by the columns a unit was set up with, when they aren\'t the pod count\'s', () => {
+    // 20 pods would be three towers by count; this unit was set up with two columns.
+    data.set('pods', Array.from({ length: 20 }, (_, i) => pod(i + 1)))
+    const { unmount } = render(<GrowPage />)
+    expect(screen.getByText('TOWER C · 6 PODS')).toBeTruthy()
+    unmount()
+    data.set('unit', { layout: { pods: 20, columns: 2, cameras: [{ name: 'upper', pods: [1, 20] }] }, model: { selected: 'other', suggested: null, suggestedWhy: '' } })
+    render(<GrowPage />)
+    const towerA = screen.getByText('TOWER A · 10 PODS').parentElement as HTMLElement
+    expect([...towerA.querySelectorAll('button')].map(b => b.getAttribute('aria-label')?.split(' ')[0])).toEqual(['1', '3', '5', '7', '9', '11', '13', '15', '17', '19'])
+    expect(screen.getByText('TOWER B · 10 PODS')).toBeTruthy()
+    expect(screen.queryByText(/TOWER C/)).toBeNull()
+    fireEvent.click(screen.getByText('Tower'))
+    expect(tower.props?.columns).toBe(2)
   })
 
   it('shows the cycle: name, start, day of its length, stage and counts', () => {

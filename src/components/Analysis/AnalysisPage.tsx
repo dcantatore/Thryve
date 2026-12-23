@@ -13,7 +13,9 @@ import { apiBase, trpc } from '@/src/utils/trpc'
 import type { Rect } from '@/src/vision/greenArea'
 import { POD_STATES } from '@/src/vision/podState'
 import { differs } from '@/src/vision/boxSuggestions'
-import { cameraSlots, podRegions, type PodRegions } from '@/src/vision/regions'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
+import { podsLabel } from '@/src/unit/layout'
+import { cameraSlots, podRegions, type PodRegions, type PodViews } from '@/src/vision/regions'
 import { LabelPods } from './LabelPods'
 import { LeafCover } from './LeafCover'
 import { MethodsTab } from './MethodsTab'
@@ -84,7 +86,10 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
   const [pinned, setPinned] = useState<number | null>(null)
   const [slot, setSlot] = useState(0)
   const latest = [useLatest('upper'), useLatest('lower')]
-  const calibration = useCalibration()
+  // The cameras the pods are shared between: both on a Home, one on a Studio.
+  const unit = useUnitLayout()
+  const present = latest.filter(l => unit.views.pods[l.camera] !== undefined)
+  const calibration = useCalibration(unit.views)
   const queue = useTeachQueue({ upper: latest[0]?.frame, lower: latest[1]?.frame }, calibration.boxes)
   const labelStats = trpc.vision.labelStats.useQuery()
   const told = usePodStories(latest, pods.data ?? [])
@@ -98,7 +103,7 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
   const list = analyzers.data ?? []
   const colorOf = (k: string) => colorAt(Math.max(0, list.findIndex(a => listingKey(a) === k)))
   const primary = list.find(a => a.primary) ?? list[0]
-  const cameras = shown === 'both' ? latest : latest.filter(l => l.camera === shown)
+  const cameras = shown === 'both' || present.length < 2 ? present : present.filter(l => l.camera === shown)
   const pod = (slot: number) => pods.data?.find(p => p.slot === slot)
   // A pod picked on a photo, in the list or on the towers pins it (again unpins it) and points the Methods chart at it.
   const pick = (s: number) => {
@@ -136,7 +141,8 @@ export function AnalysisPage({ tab: asked }: { tab?: AnalysisTab } = {}) {
       {cameras.map(l => still(l, v))}
     </div>
   )
-  const cameraPicker = <SegmentedControl ariaLabel="Camera" size="sm" options={SHOWN} value={shown} onChange={setShown} />
+  // One camera leaves nothing to choose between.
+  const cameraPicker = present.length > 1 ? <SegmentedControl ariaLabel="Camera" size="sm" options={SHOWN} value={shown} onChange={setShown} /> : null
 
   return (
     <div className="mx-auto flex max-w-[1000px] flex-col gap-6">
@@ -291,6 +297,7 @@ function Still({ latest, view, analyzer, empty, pod, trend, analyzers, colorOf, 
   suggested?: PodRegions
   onAccept?: (slot: number) => void
 }) {
+  const { views } = useUnitLayout()
   const { camera, frame, rows, states } = latest
   // The box takes the still's own shape once it loads, so the bounds sit where the analysers put them.
   const [ratio, setRatio] = useState(4 / 3)
@@ -356,14 +363,14 @@ function Still({ latest, view, analyzer, empty, pod, trend, analyzers, colorOf, 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
               <div className="min-w-0 sm:flex-1">{still}</div>
               <div className="sm:w-[200px] sm:shrink-0">
-                <TowerMap camera={camera} boxes={boxes} pod={pod} active={active} onHover={setHovered} onPick={pickCell} />
+                <TowerMap camera={camera} views={views} boxes={boxes} pod={pod} active={active} onHover={setHovered} onPick={pickCell} />
               </div>
             </div>
           )
         : still}
       <figcaption className="flex flex-wrap gap-x-2 text-xs text-fg-3">
         <span className="text-fg-2">{title(camera)}</span>
-        <span>{camera === 'upper' ? 'pods 1–15' : 'pods 16–30'}</span>
+        <span>{podsLabel(views.pods[camera])}</span>
         {view === 'bounds' && <span>{calibrated ? '· calibrated boxes' : '· measured boxes'}</span>}
         {frame && <span className="ml-auto font-mono text-[11px]">{fmtStamp(frame.ts)}</span>}
       </figcaption>
@@ -381,7 +388,7 @@ type Calibration = ReturnType<typeof useCalibration>
  * differ enough are offered, and using one is the same calibration, saved at
  * once, or into the draft while editing.
  */
-function useCalibration() {
+function useCalibration(views: PodViews) {
   const utils = trpc.useUtils()
   const saved = trpc.vision.regions.useQuery()
   const save = trpc.vision.setRegions.useMutation({ onSuccess: () => utils.vision.invalidate() })
@@ -389,10 +396,10 @@ function useCalibration() {
   const [done, setDone] = useState(false)
   const stored = (camera: Camera): PodRegions => {
     const row = saved.data?.find(r => r.camera === camera)
-    return row ? Object.fromEntries(row.regions.map(({ slot, x, y, w, h }) => [slot, { x, y, w, h }])) : podRegions(camera)
+    return row ? Object.fromEntries(row.regions.map(({ slot, x, y, w, h }) => [slot, { x, y, w, h }])) : podRegions(camera, null, views)
   }
   const boxes = (camera: Camera) => draft?.[camera] ?? stored(camera)
-  const removed = (camera: Camera, regions = boxes(camera)) => cameraSlots(camera).filter(s => !regions[s])
+  const removed = (camera: Camera, regions = boxes(camera)) => cameraSlots(camera, views).filter(s => !regions[s])
   const suggested = (camera: Camera): PodRegions => {
     const own = boxes(camera)
     const rows = saved.data?.find(r => r.camera === camera)?.suggested ?? []
@@ -422,12 +429,13 @@ function useCalibration() {
     },
     edit: () => {
       setDone(false)
-      setDraft({ upper: stored('upper'), lower: stored('lower') })
+      // Only the cameras that see pods on this unit: a Studio has no lower one to place boxes on.
+      setDraft(Object.fromEntries((['upper', 'lower'] as const).filter(c => views.pods[c] !== undefined).map(c => [c, stored(c)])))
     },
     move: (camera: Camera, slot: number, r: Rect) => setDraft(d => ({ ...d, [camera]: { ...boxes(camera), ...d?.[camera], [slot]: r } })),
     remove: (camera: Camera, slot: number) => setDraft(d => ({ ...d, [camera]: Object.fromEntries(Object.entries(d?.[camera] ?? boxes(camera)).filter(([s]) => Number(s) !== slot)) })),
-    restore: (camera: Camera, slot: number) => setDraft(d => ({ ...d, [camera]: { ...(d?.[camera] ?? boxes(camera)), [slot]: podRegions(camera)[slot] as Rect } })),
-    reset: (cameras: Camera[]) => setDraft(d => ({ ...d, ...Object.fromEntries(cameras.map(c => [c, podRegions(c)])) })),
+    restore: (camera: Camera, slot: number) => setDraft(d => ({ ...d, [camera]: { ...(d?.[camera] ?? boxes(camera)), [slot]: podRegions(camera, null, views)[slot] as Rect } })),
+    reset: (cameras: Camera[]) => setDraft(d => ({ ...d, ...Object.fromEntries(cameras.map(c => [c, podRegions(c, null, views)])) })),
     cancel: () => setDraft(null),
     save: async () => {
       if (!draft) return

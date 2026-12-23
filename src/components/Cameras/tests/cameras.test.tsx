@@ -17,6 +17,8 @@ vi.mock('@/src/utils/trpc', async () => {
     apiBase: () => '',
     trpc: {
       useUtils: () => ({ camera: { invalidate }, alerts: { invalidate } }),
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: { useQuery: () => ({ data: data.get('unit') }) } },
       camera: {
         list: { useQuery: (input: { camera: string }) => ({ data: data.get(`frames-${input.camera}`) }) },
         capture: { useMutation: (o?: { onSettled?: () => void }) => {
@@ -50,6 +52,9 @@ vi.mock('@/src/utils/trpc', async () => {
 })
 
 const frame = (camera: 'upper' | 'lower', ts: string) => ({ id: `${camera}-${ts}`, camera, ts, path: `${camera}.jpg`, bytes: 40_000, url: `/api/captures/${camera}-${ts}.jpg` })
+/** `unit.get` on a unit set up as a Studio 2.0. */
+const STUDIO = { layout: { pods: 16, columns: 2, cameras: [{ name: 'upper', pods: [1, 16] }] }, model: { selected: 'studio_2', suggested: 'studio_2', suggestedWhy: '' } }
+
 const alert = (detail: string, raisedAt = '2026-11-01T08:00:00Z', active = true) => ({ id: 1, kind: 'camera_missing', active, detail, raisedAt, clearedAt: null, acknowledgedAt: null, dismissedAt: null })
 
 beforeEach(() => {
@@ -141,6 +146,18 @@ describe('CamerasPage', () => {
     await vi.waitFor(() => expect(capture.calls).toEqual([{ camera: 'upper' }]))
   })
 
+  it('labels each camera with the pods it sees: a Home\'s halves, or all of a Studio\'s 16', () => {
+    data.set('alerts', [])
+    render(<CamerasPage />)
+    expect(within(screen.getByTestId('camera-upper')).getByText('Upper · pods 1–15')).toBeTruthy()
+    expect(within(screen.getByTestId('camera-lower')).getByText('Lower · pods 16–30')).toBeTruthy()
+    cleanup()
+    data.set('system', { system: { caps: { cameras: ['upper'] } } })
+    data.set('unit', STUDIO)
+    render(<CamerasPage />)
+    expect(within(screen.getByTestId('camera-upper')).getByText('Upper · pods 1–16')).toBeTruthy()
+  })
+
   it('says so when the unit has no cameras, and only then', () => {
     data.set('alerts', [])
     render(<CamerasPage />)
@@ -155,7 +172,7 @@ describe('CamerasPage', () => {
     render(<CamerasPage />)
     const none = within(screen.getByTestId('no-cameras'))
     expect(none.getByText('No cameras on this unit')).toBeTruthy()
-    expect(none.getByText(/list it under/)).toBeTruthy()
+    expect(none.getByText(/Pick your Gardyn model under/)).toBeTruthy()
     expect(screen.queryByTestId('camera-upper')).toBeNull()
     expect(screen.queryByTestId('camera-lower')).toBeNull()
     // Nothing to capture, and old frames aren't counted.

@@ -21,6 +21,8 @@ vi.mock('@/src/utils/trpc', () => {
   const mutation = (name: keyof typeof calls) => ({ useMutation: () => ({ isPending: false, error: null, mutate: (i?: unknown) => calls[name](i) }) })
   return {
     trpc: {
+      // Unset in these tests: the unit hasn't answered, so the page keeps a Home's layout.
+      unit: { get: query('unit') },
       sensors: { latest: query('sensors') },
       light: { get: query('light') },
       pump: { get: query('pump') },
@@ -160,5 +162,15 @@ describe('Home', () => {
     pick(1)
     act(() => (tower.props?.onClose as () => void)())
     expect(tower.props?.selected).toBeNull()
+  })
+
+  it('draws the tower on the columns the unit was set up with, and leaves it to the pod count until then', () => {
+    data.set('pods', Array.from({ length: 20 }, (_, i) => ({ slot: i + 1, plant: null, status: 'empty', notes: '', plantedAt: null, updatedAt: '' })))
+    const { unmount } = render(<TowerHome onUnavailable={vi.fn()} />)
+    expect(tower.props?.columns).toBeUndefined()
+    unmount()
+    data.set('unit', { layout: { pods: 20, columns: 2, cameras: [{ name: 'upper', pods: [1, 20] }] }, model: { selected: 'other', suggested: null, suggestedWhy: '' } })
+    render(<TowerHome onUnavailable={vi.fn()} />)
+    expect(tower.props?.columns).toBe(2)
   })
 })

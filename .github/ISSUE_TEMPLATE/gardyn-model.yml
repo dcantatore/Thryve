@@ -1,0 +1,58 @@
+name: Add a Gardyn model
+description: Your Gardyn isn't in the model list under Settings → Unit, or it is listed as unverified and you have run seedypod on it.
+title: "Gardyn model: "
+labels: [gardyn-model]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Settings → Unit → Gardyn model** lists the models seedypod knows. Until yours is there, pick **Other** and enter the values below by hand.
+
+        Put in only what is listed below: no location, name or IP address.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The name on the box or in the Gardyn app, with its generation.
+      placeholder: "Gardyn Studio 2.0"
+    validations:
+      required: true
+  - type: input
+    id: pods
+    attributes:
+      label: Pods and columns
+      description: How many pods the tower holds, and on how many columns.
+      placeholder: "16 pods on 2 columns"
+    validations:
+      required: true
+  - type: textarea
+    id: cameras
+    attributes:
+      label: Cameras
+      description: "How many there are, and the output of `hald --list-cameras` on the unit. Say whether a photo comes out upright, or which way it is turned."
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: tank
+    attributes:
+      label: Tank
+      description: "Its capacity, and the two readings from Settings → Tank: the distance just after a fill, and the distance with the tank empty."
+      placeholder: "15 L, 5 cm full, 22.8 cm empty"
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Hardware check
+      description: "The output of `hald --check --config /etc/seedypod/hal.toml`, and the model line from Settings → About (Hardware daemon, Board). They show the sensors that answered and the board."
+      render: json
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else that differs
+      description: Optional. A part that didn't work, or a setting you had to change.
+    validations:
+      required: false

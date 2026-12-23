@@ -2,10 +2,12 @@ import type { inferRouterOutputs } from '@trpc/server'
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { nameMatcher } from '@/src/components/Grow/plants/catalog'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import { fmtStamp } from '@/src/lib/timeAgo'
 import { PLANTS, sproutWindow } from '@/src/plants/catalog'
 import type { AppRouter } from '@/src/server/routers/app'
 import type { PodLabelValue } from '@/src/store/types'
+import { podsLabel } from '@/src/unit/layout'
 import { apiBase, trpc } from '@/src/utils/trpc'
 import type { PodRegions } from '@/src/vision/regions'
 import { LABEL_COLOR } from './LabelPods'
@@ -146,6 +148,7 @@ function PodPhoto({ photo, boxes, pod, trend, story, shown, pinned, compact, onH
   onRelabel: () => void
 }) {
   const { camera, frame } = photo
+  const { views } = useUnitLayout()
   const [ratio, setRatio] = useState(4 / 3)
   const box = shown === null ? undefined : boxes[shown]
   return (
@@ -178,7 +181,7 @@ function PodPhoto({ photo, boxes, pod, trend, story, shown, pinned, compact, onH
       </div>
       <figcaption className="flex flex-wrap gap-x-2 text-xs text-fg-3">
         <span className="text-fg-2">{title(camera)}</span>
-        <span>{camera === 'upper' ? 'pods 1–15' : 'pods 16–30'}</span>
+        <span>{podsLabel(views.pods[camera])}</span>
         {frame && <span className="ml-auto font-mono text-[11px]">{fmtStamp(frame.ts)}</span>}
       </figcaption>
     </figure>

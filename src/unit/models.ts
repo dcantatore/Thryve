@@ -19,7 +19,7 @@ export type PresetModel = Exclude<UnitModel, 'other'>
 export interface UnitProfile {
   id: PresetModel
   name: string
-  /** Whether this project has run on one. The rest go by Gardyn's published specifications. */
+  /** Whether its values were checked on a real unit. The rest go by Gardyn's published specifications. */
   verified: boolean
   pods: number
   columns: number

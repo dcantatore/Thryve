@@ -6,6 +6,7 @@ import { offZones } from '@/src/components/Grow/offZone'
 import { TowerView } from '@/src/components/Grow/TowerView'
 import { ageDays, podShown, SHOWN_TOKEN, type PodShown } from '@/src/components/Grow/towerLayout'
 import type { TowerPart } from '@/src/components/Grow/towerScene'
+import { useUnitLayout } from '@/src/components/Unit/useUnitLayout'
 import type { Reading, SensorId } from '@/src/hardware/contract'
 import { withUnit } from '@/src/lib/sensorMeta'
 import { makeCatalog } from '@/src/plants/catalog'
@@ -46,6 +47,7 @@ export function TowerHome({ onUnavailable }: { onUnavailable: () => void }) {
   const updatePod = trpc.grow.updatePod.useMutation({ onSuccess: () => pods.refetch() })
   // The unit's own plants, so a custom plant's pod is held to its own light zones too.
   const custom = trpc.planner.catalog.useQuery({ custom: true })
+  const { columns } = useUnitLayout()
   const [selected, setSelected] = useState<number | null>(null)
 
   const s: Partial<Record<SensorId, Reading>> = sensors.data ?? {}
@@ -59,7 +61,7 @@ export function TowerHome({ onUnavailable }: { onUnavailable: () => void }) {
     return { slot: x.slot, status: x.status, plant: x.plant, green: t?.green ?? null, verdict: t?.verdict, recent: t?.recent, notes: x.notes, ageDays: ageDays(x.plantedAt), statusSince: x.statusSince, harvest: outlook.get(x.slot) ?? null }
   })
   const shownOf = new Map(towerPods.map(x => [x.slot, podShown(x)]))
-  const offZone = offZones(all, makeCatalog(custom.data?.plants ?? []))
+  const offZone = offZones(all, makeCatalog(custom.data?.plants ?? []), columns)
   // Counted as the tower shows them, so "ready" includes pods the camera calls ready.
   const counts = [...shownOf.values()].reduce<Partial<Record<PodShown, number>>>((m, v) => ({ ...m, [v]: (m[v] ?? 0) + 1 }), {})
   const picked = selected === null ? null : towerPods.find(x => x.slot === selected) ?? null
@@ -129,6 +131,7 @@ export function TowerHome({ onUnavailable }: { onUnavailable: () => void }) {
   return (
     <TowerView
       pods={towerPods}
+      columns={columns}
       waterPct={s.water_level_pct?.value ?? null}
       lightLevel={l?.on ? l.level : 0}
       pumpOn={!!p?.on}
