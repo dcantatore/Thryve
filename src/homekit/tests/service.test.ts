@@ -326,6 +326,35 @@ describe('HomeKitService', () => {
     expect((bridge.published[0] as BridgeOptions).identity.derivedFrom).toBe('random')
   })
 
+  it('waits for hald on a later start too, so the bridge is built from the cameras the unit has', async () => {
+    // A first run leaves the identity behind, as on any unit that has had HomeKit on.
+    const first = setup({ enabled: true })
+    await first.svc.startIfEnabled()
+    await first.svc.shutdown()
+    // Core restarts and gets this far before hald's retained report has arrived.
+    const { svc, bridge, report, listeners } = setup({ system: null, enabled: true, systemWaitMs: 5000 })
+    const baseline = listeners.size
+    const started = svc.startIfEnabled()
+    await new Promise(r => setTimeout(r, 10))
+    // Built now, it would go by both cameras and bridge one the unit doesn't have.
+    expect(bridge.published).toEqual([])
+    report(unit({ caps: { sensors: [], actuators: [], cameras: ['upper'] } }))
+    await started
+    expect(bridge.published).toHaveLength(1)
+    expect((bridge.published[0] as BridgeOptions).deps.hal.snapshot().system?.caps.cameras).toEqual(['upper'])
+    expect(listeners.size).toBe(baseline)
+  })
+
+  it('a later start doesn\'t wait for good on a hald that never reports', async () => {
+    const first = setup({ enabled: true })
+    await first.svc.startIfEnabled()
+    await first.svc.shutdown()
+    const { svc, bridge } = setup({ system: null, enabled: true, systemWaitMs: 20 })
+    await svc.startIfEnabled()
+    expect(bridge.published).toHaveLength(1)
+    expect(await svc.status()).toMatchObject({ running: true, error: null })
+  })
+
   it('refuses to start before it is attached to core', async () => {
     const svc = new HomeKitService({ store: new MemoryStore(), hal: new SimHal({ tickMs: 0 }), events: createEventBus(), dir, version: 't', loadBridge: fakeBridge().load, log: () => undefined })
     await expect(svc.setEnabled(true)).rejects.toThrow('not attached')

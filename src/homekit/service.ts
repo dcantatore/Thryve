@@ -188,7 +188,10 @@ export class HomeKitService implements HomeKitControl {
     const ctx = this.ctx
     if (!ctx) throw new Error('HomeKit is not attached to core')
     try {
-      if (!this.ids.read()) await this.waitForSystem()
+      // Every start, not only the first. hald's report carries the unit id that
+      // seeds a new identity and the cameras the bridge is built from, and core
+      // can get here before it arrives.
+      await this.waitForSystem()
       let identity = this.ids.loadOrCreate()
       if (this.legacyDir && this.ids.adoptPairings(this.legacyDir, identity.username)) {
         this.log(`homekit: moved ${identity.username}'s pairings from ${this.legacyDir}`)
@@ -270,7 +273,11 @@ export class HomeKitService implements HomeKitControl {
     this.rotateTimer.unref?.()
   }
 
-  /** The preferred seed is hald's unit id; on a first start give hald a moment to report it. */
+  /**
+   * Gives hald a moment to report before the bridge is built. Its unit id is the
+   * preferred seed for a new identity, and its cameras are the ones bridged:
+   * built before the report, a one-camera unit's bridge would carry both.
+   */
   private waitForSystem(): Promise<void> {
     if (this.o.hal.snapshot().system) return Promise.resolve()
     return new Promise((resolve) => {
