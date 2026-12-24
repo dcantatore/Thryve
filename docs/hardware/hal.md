@@ -390,7 +390,10 @@ the hub, so a camera on `1-1` is never the survivor of a pair.
 That pin is the one pin hald doesn't keep. A camera plugged straight into a Home's
 Pi, with the hub bypassed, gets it too. Once a camera shows up behind a hub, the
 port holds the hub, so the pin names nothing: it is dropped, and the cameras behind
-the hub are named as if it had never been made.
+the hub are named as if it had never been made. If the only camera there is on a
+port that doesn't say which one it is, the pin still goes and nothing takes its
+place. That camera stays unnamed, and the alert asks for it to be pinned by hand,
+as for any lone camera off a stock port.
 
 Out of the box hald lists both cameras, and core keeps a `camera_missing` alert up
 for a `lower` that isn't there. On a one-camera unit, pick the model under
@@ -416,6 +419,10 @@ that hald inspects is not. Restart `hald` and core after changing the list in
 still lists a camera you removed, switch HomeKit off and on in Settings. A model
 picked in the app needs neither: hald swaps its cameras as it runs, and core
 publishes the HomeKit bridge again.
+
+A `camera_missing` alert that was up for the camera you removed clears when hald
+reports the new list to a running core, with periodic capture on or off. If core
+was restarted too, it clears with the first good still.
 
 ## Unit model
 

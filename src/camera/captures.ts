@@ -45,6 +45,8 @@ export interface CaptureServiceOptions {
   analysis?: { enqueue(c: Capture, bytes: Uint8Array): void, removeArtifacts(captureId: string): Promise<void> }
   /** Every still once it is stored, scheduled or on demand. */
   onStored?: (c: Capture) => void
+  /** How long `start` waits for hald to say which cameras the unit has before going by both. */
+  systemWaitMs?: number
 }
 
 /** SOI at the start and EOI at the end: the whole file arrived. */
@@ -101,6 +103,8 @@ export class CaptureService {
   private intervalMin = 0
   /** At most one pending retry per camera. */
   private readonly retries = new Map<Cam, ReturnType<typeof setTimeout>>()
+  /** Ends the wait for hald's first report that `start` began, if it is still on. */
+  private waiting: (() => void) | null = null
   private readonly podIds = new Map<Cam, PodIdStill>()
 
   constructor(private readonly o: CaptureServiceOptions) {
@@ -108,6 +112,11 @@ export class CaptureService {
     this.keep = o.keep ?? 720
     this.minBytes = o.minBytes ?? 1024
     this.link = new LinkWatch(o.store.alerts)
+    // hald says which cameras the unit has in `system`. This goes by every one
+    // it sends, whether or not periodic capture is on, for as long as the service lasts.
+    o.hal.subscribe((e) => {
+      if (e.type === 'system') this.reconcile()
+    })
   }
 
   /**
@@ -140,7 +149,24 @@ export class CaptureService {
     this.report(ts)
   }
 
+  /**
+   * Lets go of the failure of a camera hald no longer reports. Nothing could
+   * clear it, so it would hold `camera_missing` up for good. A camera that is
+   * still reported keeps its failure, and with nothing to let go of the alert
+   * is left alone: hald raises and clears it too.
+   */
+  private reconcile(): void {
+    const cameras = this.cameras()
+    if ([...this.failing.keys()].some(cam => !cameras.includes(cam))) this.report(this.now().toISOString())
+  }
+
   private report(ts: string): void {
+    // Only a camera the unit has can be failing. This also catches a still
+    // that failed just after hald stopped reporting its camera.
+    const cameras = this.cameras()
+    for (const cam of [...this.failing.keys()]) {
+      if (!cameras.includes(cam)) this.failing.delete(cam)
+    }
     const detail = [...this.failing.values()].join('; ')
     if (!detail) this.o.store.alerts.clear('camera_missing', ts)
     else {
@@ -239,31 +265,52 @@ export class CaptureService {
     if (intervalMin <= 0) return
     this.intervalMin = intervalMin
     this.timer = setInterval(() => void this.captureAll(), intervalMin * 60_000)
-    const due = this.now().getTime() - intervalMin * 60_000
-    // A camera the unit lacks has no still to go by, and would look due for good.
-    const stale = this.cameras().some((cam) => {
-      const [last] = this.o.store.captures.list(cam, 1)
-      return !last || Date.parse(last.ts) <= due
+    this.onceCamerasKnown(() => {
+      const due = this.now().getTime() - intervalMin * 60_000
+      // A camera the unit lacks has no still to go by, and would look due for good.
+      const stale = this.cameras().some((cam) => {
+        const [last] = this.o.store.captures.list(cam, 1)
+        return !last || Date.parse(last.ts) <= due
+      })
+      if (stale) void this.captureAll()
     })
-    if (stale) void this.captureAll()
+  }
+
+  /**
+   * Runs `then` once hald has said which cameras the unit has: at once when it
+   * already has, else on its first report. Core can start before hald's
+   * retained `system` message arrives, and going by both cameras until then
+   * would take a one-camera unit's missing camera for overdue. A hald that
+   * hasn't reported within `systemWaitMs` isn't waited for: `then` runs on
+   * both cameras, as it would have.
+   */
+  private onceCamerasKnown(then: () => void): void {
+    if (this.o.hal.snapshot().system) return then()
+    const done = () => {
+      this.waiting?.()
+      then()
+    }
+    const timer = setTimeout(done, this.o.systemWaitMs ?? 10_000)
+    const unsubscribe = this.o.hal.subscribe((e) => {
+      if (e.type === 'system') done()
+    })
+    this.waiting = () => {
+      clearTimeout(timer)
+      unsubscribe()
+      this.waiting = null
+    }
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.waiting?.()
     for (const cam of [...this.retries.keys()]) this.cancelRetry(cam)
   }
 
   /** Every camera the unit has, now. While running, a camera that fails is retried on its own. */
   async captureAll(): Promise<void> {
     const cameras = this.cameras()
-    // A camera the unit no longer reports can't recover, so its old failure
-    // would hold `camera_missing` up for good. Never true on a two-camera unit.
-    const gone = [...this.failing.keys()].filter(cam => !cameras.includes(cam))
-    if (gone.length) {
-      for (const cam of gone) this.failing.delete(cam)
-      this.report(this.now().toISOString())
-    }
     // Upper first, as always, whatever order hald lists them in.
     for (const cam of BOTH) {
       if (cameras.includes(cam)) await this.capture(cam).catch(() => this.retry(cam, 0, 0))
